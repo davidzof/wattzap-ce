@@ -15,10 +15,7 @@
  */
 package com.wattzap.view;
 
-import java.awt.Canvas;
-import java.awt.Color;
-import java.awt.Rectangle;
-import java.awt.Robot;
+import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.math.BigDecimal;
@@ -80,7 +77,8 @@ public class VideoPlayer extends JFrame implements MessageCallback {
 	RouteReader routeData;
 	long len;
 	float fps;
-	JPanel odo;
+	JPanel dataPanel;
+
 	JFrame mainFrame;
 	boolean videoLoaded;
 	Rolling rSpeed;
@@ -89,12 +87,15 @@ public class VideoPlayer extends JFrame implements MessageCallback {
 	float lastRate;
 	float lastCent;
 
+	public static final String MAIN_DATA_PANEL_LAYOUT =
+			"cell 0 1, spanx 2, growx, pushx";
+
 	private static Logger logger = LogManager.getLogger("Video Player");
 
-	public VideoPlayer(JFrame main, JPanel odo) {
+	public VideoPlayer(JFrame main, JPanel dataPanel) {
 		super();
 
-		this.odo = odo;
+		this.dataPanel = dataPanel;
 		this.mainFrame = main;
 
 		setTitle("Video - WattzAp Virtual Training");
@@ -306,13 +307,11 @@ public class VideoPlayer extends JFrame implements MessageCallback {
 		case CLOSE:
 
 			// by default add to telemetry frame
-			remove(odo);
-			mainFrame.add(odo, "cell 0 2, grow");
+			remove(dataPanel);
+			mainFrame.add(dataPanel, MAIN_DATA_PANEL_LAYOUT);
 
 			Rectangle r = getBounds();
 			UserPreferences.INSTANCE.setVideoBounds(r);
-			// revalidate();
-			// mainFrame.revalidate();
 			revalidate(this);
 			revalidate(mainFrame);
 			setVisible(false);
@@ -343,17 +342,16 @@ public class VideoPlayer extends JFrame implements MessageCallback {
 			String[] fileTypes = new String[] { ".avi", ".mp4", ".flv" };
 			for (String ext : fileTypes) {
 				if ((new File(videoFile + ext)).exists()) {
-					mainFrame.remove(odo);
+					mainFrame.remove(dataPanel);
 					mainFrame.repaint();
 					mPlayer.enableOverlay(false);
 					mPlayer.prepareMedia(videoFile + ext);
 
 					long DurationInSeconds;// gives us video time
 					mPlayer.parseMedia();
-					DurationInSeconds = (mPlayer.getMediaMeta().getLength());
-					// System.out.println("duration " + DurationInSeconds);
 
-					add(odo, java.awt.BorderLayout.SOUTH);
+					add(dataPanel, BorderLayout.SOUTH);
+					// TEST
 					videoLoaded = true;
 					// revalidate(); Java 1.7 code
 					revalidate(this);
@@ -368,17 +366,21 @@ public class VideoPlayer extends JFrame implements MessageCallback {
 				}
 			}
 
-			if (videoLoaded == false) {
-				remove(odo);
-				// mainFrame.revalidate(); Java 1.7 code
-				revalidate(mainFrame);
-				mainFrame.add(odo, "cell 0 2, grow");
+			if (!videoLoaded) {
+				if (dataPanel.getParent() != mainFrame.getContentPane()) {
+					Container oldParent = dataPanel.getParent();
 
-				// revalidate();
-				// mainFrame.revalidate();
-				revalidate(this);
-				revalidate(mainFrame);
-				// mPlayer = null;
+					if (oldParent != null) {
+						oldParent.remove(dataPanel);
+						oldParent.revalidate();
+					}
+
+					mainFrame.add(dataPanel, MAIN_DATA_PANEL_LAYOUT);
+				}
+
+				mainFrame.revalidate();
+				mainFrame.repaint();
+
 				setVisible(false);
 				MessageBus.INSTANCE.unregister(Messages.TELEMETRY, this);
 			}

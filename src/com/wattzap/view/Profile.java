@@ -55,10 +55,11 @@ public class Profile extends JPanel implements MessageCallback {
 
 	private static Logger logger = LogManager.getLogger("Profile");
 
-	public Profile(Dimension d) {
+	public Profile() {
 		super();
 
-		// this.setPreferredSize(d);
+		setPreferredSize(new Dimension(500, 260));
+		setMinimumSize(new Dimension(200, 180));
 
 		MessageBus.INSTANCE.register(Messages.TELEMETRY, this);
 		MessageBus.INSTANCE.register(Messages.STARTPOS, this);
@@ -137,8 +138,8 @@ public class Profile extends JPanel implements MessageCallback {
 			rangeAxis.setRange(minY - 100.0, maxY + 100.0);
 
 			chartPanel = new ChartPanel(chart);
-
-			chartPanel.setSize(100, 800);
+			chartPanel.setPreferredSize(new Dimension(500, 260));
+			chartPanel.setMinimumSize(new Dimension(200, 180));
 
 			setLayout(new BorderLayout());
 			add(chartPanel, BorderLayout.CENTER);

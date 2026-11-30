@@ -15,11 +15,7 @@
  */
 package com.wattzap;
 
-import java.awt.Color;
-import java.awt.Container;
-import java.awt.Dimension;
-import java.awt.EventQueue;
-import java.awt.Toolkit;
+import java.awt.*;
 import java.io.IOException;
 
 import javax.swing.JOptionPane;
@@ -29,6 +25,8 @@ import javax.swing.UIManager.LookAndFeelInfo;
 import javax.swing.WindowConstants;
 
 import com.wattzap.model.trainer.TrainerListener;
+import com.wattzap.view.training.TrainingPicker;
+import com.wattzap.view.training.WorkoutProfilePanel;
 import net.miginfocom.swing.MigLayout;
 
 import org.apache.log4j.FileAppender;
@@ -48,6 +46,8 @@ import com.wattzap.view.Map;
 
 import com.wattzap.view.Profile;
 import com.wattzap.view.VideoPlayer;
+
+import static com.wattzap.view.VideoPlayer.MAIN_DATA_PANEL_LAYOUT;
 
 /**
  * Main entry point
@@ -102,7 +102,6 @@ public class Main implements Runnable {
         }
 
         logger.info("Setting log level => " + level.toString());
-
         logger.info("Database Version " + userPrefs.getDBVersion());
         try {
             for (LookAndFeelInfo info : UIManager.getInstalledLookAndFeels()) {
@@ -124,19 +123,23 @@ public class Main implements Runnable {
     public void run() {
         TrainerListener trainerListener;
         MainFrame frame = new MainFrame();
-        Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();
 
-        // frame.setSize(screenSize.width, screenSize.height-100);
         frame.setBounds(userPrefs.getMainBounds());
 
         // we should make port a parameter
         trainerListener = new TrainerListener(28773);
         trainerListener.start();
 
-        JPanel odo = new AntOdometer();
+        AntOdometer odo = new AntOdometer();
+        WorkoutProfilePanel workout = new WorkoutProfilePanel();
 
-        // Performs an isregister check, be careful if we move below AboutPanel
-        VideoPlayer videoPlayer = new VideoPlayer(frame, odo);
+        JPanel bottomPanel = new JPanel(new BorderLayout());
+        bottomPanel.setBackground(Color.BLACK);
+        bottomPanel.add(workout, BorderLayout.CENTER);
+        bottomPanel.add(odo, BorderLayout.SOUTH);
+
+        VideoPlayer videoPlayer = new VideoPlayer(frame, bottomPanel);
+
         try {
             videoPlayer.init();
         } catch (Exception e) {
@@ -148,28 +151,34 @@ public class Main implements Runnable {
             videoPlayer = null;
         }
 
-        MigLayout layout = new MigLayout("center", "[]10px[]", "");
+        //MigLayout layout = new MigLayout("center", "[]10px[]", "");
+
+        MigLayout layout = new MigLayout(
+                "fill, insets 5",
+                "[grow, fill]5px[grow, fill]",
+                "[260px!]5px[grow, fill]5px[]5px[]"
+        );
         Container contentPane = frame.getContentPane();
         contentPane.setBackground(Color.BLACK);
         contentPane.setLayout(layout);
 
         // create view
         new Map(frame);
-        Profile profile = new Profile(screenSize);
+        Profile profile = new Profile();
         profile.setVisible(false);
 
         // Menu Bar
-        new MenuBar(frame);
+        new MenuBar(frame, workout);
 
-        frame.add(profile, "cell 0 1, grow");
+        frame.add(profile, "cell 0 0, grow");
+
         // by default add to telemetry frame
-        frame.add(odo, "cell 0 2, grow");
+        frame.add(bottomPanel, MAIN_DATA_PANEL_LAYOUT);
 
         ControlPanel cp = new ControlPanel();
         frame.add(cp, "cell 0 3");
 
         frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
-        // frame.setExtendedState(JFrame.MAXIMIZED_BOTH);
         frame.setVisible(true);
     }
 

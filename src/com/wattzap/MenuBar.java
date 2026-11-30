@@ -22,8 +22,8 @@ import com.wattzap.view.AboutPanel;
 import com.wattzap.view.MainFrame;
 import com.wattzap.view.RouteFilePicker;
 import com.wattzap.view.prefs.Preferences;
-import com.wattzap.view.training.TrainingDisplay;
 import com.wattzap.view.training.TrainingPicker;
+import com.wattzap.view.training.WorkoutProfilePanel;
 
 import javax.swing.*;
 import java.awt.*;
@@ -65,7 +65,7 @@ public class MenuBar implements MessageCallback {
     // Social Menu Items
     public JMenuItem selfLoopsUploadItem;
 
-    public MenuBar(MainFrame frame) {
+    public MenuBar(MainFrame frame, WorkoutProfilePanel workoutProfilePanel) {
         Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();
 
         // Application Menu
@@ -117,10 +117,8 @@ public class MenuBar implements MessageCallback {
 
         // Submenu: Training
         trainingMenu = new JMenu();
-        // menuBar.add(trainingMenu);
-        TrainingDisplay trainingDisplay = new TrainingDisplay(screenSize);
         TrainingController trainingController = new TrainingController(
-                trainingDisplay, frame);
+                workoutProfilePanel, frame);
 
         trainMenuItem = new JMenuItem();
 
@@ -159,15 +157,13 @@ public class MenuBar implements MessageCallback {
         recoverMenuItem.addActionListener(trainingController);
         viewMenuItem.addActionListener(trainingController);
 
-        frame.add(trainingDisplay, "cell 0 0");
-
         // Social
         socialMenu = new JMenu();
         selfLoopsUploadItem = new JMenuItem();
         socialMenu.add(selfLoopsUploadItem);
 
         SocialSharingController socialSharing = new SocialSharingController(
-                trainingDisplay, frame);
+                workoutProfilePanel, frame);
         selfLoopsUploadItem.setActionCommand(SocialSharingController.selfLoopsUpload);
         selfLoopsUploadItem.addActionListener(socialSharing);
 

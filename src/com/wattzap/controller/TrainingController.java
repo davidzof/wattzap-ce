@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import javax.swing.JFrame;
 import javax.swing.JOptionPane;
 
+import com.wattzap.view.training.WorkoutProfilePanel;
 import org.apache.log4j.LogManager;
 import org.apache.log4j.Logger;
 
@@ -31,7 +32,6 @@ import com.wattzap.model.dto.WorkoutData;
 import com.wattzap.utils.TcxWriter;
 import com.wattzap.view.Workouts;
 import com.wattzap.view.training.TrainingAnalysis;
-import com.wattzap.view.training.TrainingDisplay;
 
 /**
  * Controller linked to training data.
@@ -44,7 +44,7 @@ import com.wattzap.view.training.TrainingDisplay;
 public class TrainingController implements ActionListener {
 	private static Logger logger = LogManager.getLogger("TrainingController");
 	private final static UserPreferences userPrefs = UserPreferences.INSTANCE;
-	private final TrainingDisplay trainingDisplay;
+	private final WorkoutProfilePanel workoutProfilePanel;
 	private final JFrame mainFrame;
 	private final TrainingAnalysis analysis = new TrainingAnalysis();
 
@@ -56,15 +56,15 @@ public class TrainingController implements ActionListener {
 
 	Workouts workouts = null;
 
-	public TrainingController(TrainingDisplay trainingDisplay, JFrame frame) {
-		this.trainingDisplay = trainingDisplay;
+	public TrainingController(WorkoutProfilePanel workoutProfilePanel, JFrame frame) {
+		this.workoutProfilePanel = workoutProfilePanel;
 		mainFrame = frame;
 	}
 
 	public void actionPerformed(ActionEvent e) {
 		String command = e.getActionCommand();
 		if (save.equals(command)) {
-			ArrayList<Telemetry> data = trainingDisplay.getData();
+			ArrayList<Telemetry> data = workoutProfilePanel.getData();
 			if (data == null || data.size() == 0) {
 				JOptionPane.showMessageDialog(mainFrame,
 						userPrefs.getString("noDataSave"),
@@ -89,7 +89,7 @@ public class TrainingController implements ActionListener {
 			WorkoutData workoutData = TrainingAnalysis.analyze(data);
 			workoutData.setTcxFile(fileName);
 			workoutData.setFtp(UserPreferences.INSTANCE.getMaxPower());
-			workoutData.setDescription(trainingDisplay.getName());
+			workoutData.setDescription(workoutProfilePanel.getName());
 			UserPreferences.INSTANCE.addWorkout(workoutData);
 
 			JOptionPane.showMessageDialog(
@@ -103,7 +103,7 @@ public class TrainingController implements ActionListener {
 				workouts.updateModel();
 			}
 		} else if (analyze.equals(command)) {
-			ArrayList<Telemetry> data = trainingDisplay.getData();
+			ArrayList<Telemetry> data = workoutProfilePanel.getData();
 			WorkoutData wData = TrainingAnalysis.analyze(data);
 			if (wData != null) {
 				wData.setFtp(UserPreferences.INSTANCE.getMaxPower());
@@ -111,7 +111,7 @@ public class TrainingController implements ActionListener {
 			}
 		} else if (recover.equals(command)) {
 			// recover data
-			trainingDisplay.loadJournal();
+			workoutProfilePanel.loadJournal();
 
 		} else if (view.equals(command)) {
 			if (workouts == null) {

@@ -84,10 +84,7 @@ public class MainFrame extends JFrame implements ActionListener,
 			// remember position and size
 			Rectangle r = this.getBounds();
 			UserPreferences.INSTANCE.setMainBounds(r);
-
-			// this.invalidate();
 			this.validate();
-			// this.revalidate(); JDK 1.7 only
 
 			break;
 		}
