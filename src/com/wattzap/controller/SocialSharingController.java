@@ -17,12 +17,12 @@ package com.wattzap.controller;
 
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
-import java.io.IOException;
 import java.util.ArrayList;
 
 import javax.swing.JFrame;
 import javax.swing.JOptionPane;
 
+import com.wattzap.view.training.WorkoutProfilePanel;
 import org.apache.log4j.LogManager;
 import org.apache.log4j.Logger;
 
@@ -31,7 +31,6 @@ import com.wattzap.model.dto.Telemetry;
 import com.wattzap.model.social.SelfLoopsAPI;
 import com.wattzap.utils.TcxWriter;
 import com.wattzap.view.Workouts;
-import com.wattzap.view.training.TrainingDisplay;
 
 /**
  * Controller supporting social sharing operations
@@ -46,13 +45,13 @@ public class SocialSharingController implements ActionListener {
 			.getLogger("Social Sharing Controller");
 	private final static UserPreferences userPrefs = UserPreferences.INSTANCE;
 	private final JFrame mainFrame;
-	private final TrainingDisplay trainingDisplay;
+	private final WorkoutProfilePanel workoutProfilePanel;
 	public final static String selfLoopsUpload = "SLU";
 
 	Workouts workouts = null;
 
-	public SocialSharingController(TrainingDisplay trainingDisplay, JFrame frame) {
-		this.trainingDisplay = trainingDisplay;
+	public SocialSharingController(WorkoutProfilePanel workoutProfilePanel, JFrame frame) {
+		this.workoutProfilePanel = workoutProfilePanel;
 
 		mainFrame = frame;
 	}
@@ -60,7 +59,7 @@ public class SocialSharingController implements ActionListener {
 	public void actionPerformed(ActionEvent e) {
 		String command = e.getActionCommand();
 		if (selfLoopsUpload.equals(command)) {
-			ArrayList<Telemetry> data = trainingDisplay.getData();
+			ArrayList<Telemetry> data = workoutProfilePanel.getData();
 			if (data == null || data.size() == 0) {
 				JOptionPane.showMessageDialog(mainFrame,
 						userPrefs.getString("noDataUpload"),

@@ -47,21 +47,21 @@ import com.wattzap.model.power.Power;
  */
 public class Odometer extends JPanel implements MessageCallback {
 	private static final long serialVersionUID = -7939830514817673972L;
-	private JLabel speedText;
-	private JLabel distText;
-	private JLabel slopeText;
-	private JLabel levelText;
-	private JLabel resistanceText;
+	private final JLabel speedText;
+	private final JLabel distText;
+	private final JLabel slopeText;
+	private final JLabel levelText;
+	private final JLabel resistanceText;
 
-	private JLabel speedLabel;
-	private JLabel vspeedLabel;
-	private JLabel distanceLabel;
-	private JLabel elevationLabel;
-	private JLabel slopeLabel;
-	private JLabel resistanceLabel;
+	private final JLabel speedLabel;
+	private final JLabel vspeedLabel;
+	private final JLabel distanceLabel;
+	private final JLabel elevationLabel;
+	private final JLabel slopeLabel;
+	private final JLabel resistanceLabel;
 
-	private JLabel powerLabel;
-	private JLabel chronoLabel;
+	private final JLabel powerLabel;
+	private final JLabel chronoLabel;
 	
 	// i18n labels
 	private final JLabel pwrText;
@@ -69,15 +69,14 @@ public class Odometer extends JPanel implements MessageCallback {
 
 	private int type = RouteReader.SLOPE;
 
-	private static Logger logger = LogManager.getLogger("Odometer");
+	private static final Logger logger = LogManager.getLogger("Odometer");
 
-	private final Color textColor = new Color(240, 244, 112);
-	private static final int style1 = Font.CENTER_BASELINE;
+    private static final int style1 = Font.CENTER_BASELINE;
 	private static final Font font1 = new Font("Arial", style1, 13);
 	private static final int style = Font.BOLD | Font.ITALIC;
 	private static final Font font = new Font("Arial", style, 30);
 
-	private DateFormat timeFormat;
+	private final DateFormat timeFormat;
 	private long startTime = 0;
 	private double totalDistance = 0;
 
@@ -98,7 +97,8 @@ public class Odometer extends JPanel implements MessageCallback {
 		// Current Speed #1
 		speedText = new JLabel();
 		speedText.setFont(font1);
-		speedText.setForeground(textColor);
+        Color textColor = new Color(240, 244, 112);
+        speedText.setForeground(textColor);
 		add(speedText);
 
 

@@ -31,6 +31,8 @@ import com.wattzap.model.RouteReader;
 import com.wattzap.model.UserPreferences;
 import com.wattzap.model.dto.Telemetry;
 
+import java.awt.*;
+
 /* 
  * Displays a map of the course and moves cross-hairs depending on position.
  * 
@@ -61,6 +63,8 @@ public class Map extends GPXPanel implements MessageCallback {
 
 		this.frame = frame;
 		setVisible(false);
+		setPreferredSize(new Dimension(400, 260));
+		setMinimumSize(new Dimension(200, 180));
 
 		MessageBus.INSTANCE.register(Messages.TELEMETRY, this);
 		MessageBus.INSTANCE.register(Messages.CLOSE, this);
@@ -99,9 +103,8 @@ public class Map extends GPXPanel implements MessageCallback {
 					this.removeGPXFile(gpxFile);
 				}
 				setVisible(false);
-				// frame.invalidate();
 				frame.validate();
-				// frame.revalidate(); JDK 1.7 ONLY
+
 			}
 			break;
 		case GPXLOAD:
@@ -126,10 +129,11 @@ public class Map extends GPXPanel implements MessageCallback {
 
 				this.addGPXFile(gpxFile);
 
-				// setSize(400, 400);
-
-				frame.add(this, "cell 0 0");
+				frame.add(this, "cell 1 0, growx, growy");
 				setVisible(true);
+
+				frame.revalidate();
+				frame.repaint();
 			}
 			break;
 		}

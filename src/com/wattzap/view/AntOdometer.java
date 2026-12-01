@@ -41,33 +41,33 @@ import java.util.TimeZone;
  */
 public class AntOdometer extends JPanel implements MessageCallback {
     private static final long serialVersionUID = -7939830514817673972L;
-    private JLabel speedText;
-    private JLabel distText;
-    private JLabel slopeText;
-    private JLabel levelText;
+    private final JLabel speedText;
+    private final JLabel distText;
+    private final JLabel slopeText;
+    private final JLabel levelText;
 
-    private JLabel speedLabel;
-    private JLabel distanceLabel;
-    private JLabel elevationLabel;
-    private JLabel slopeLabel;
-    private JLabel cadenceLabel;
-    private JLabel hrLabel;
-    private JLabel powerLabel;
-    private JLabel chronoLabel;
+    private final JLabel speedLabel;
+    private final JLabel distanceLabel;
+    private final JLabel elevationLabel;
+    private final JLabel slopeLabel;
+    private final JLabel cadenceLabel;
+    private final JLabel hrLabel;
+    private final JLabel powerLabel;
+    private final JLabel chronoLabel;
 
-    private JLabel gearText;
-    private JLabel gearLabel;
-    private JLabel cadenceText;
-    private JLabel hrText;
+    private final JLabel gearText;
+    private final JLabel gearLabel;
+    private final JLabel cadenceText;
+    private final JLabel hrText;
 
 
     private int type = RouteReader.SLOPE;
     private TrainingItem current;
-    private static Logger logger = LogManager.getLogger("Odometer");
+    private static final Logger logger = LogManager.getLogger("Odometer");
 
     private final Color skyBlue = new Color(0, 154, 237);
     private final Color textColor = new Color(240, 244, 112);
-    private DateFormat timeFormat;
+    private final DateFormat timeFormat;
     private long startTime = 0;
     private double totalDistance = 0;
 
@@ -101,6 +101,12 @@ public class AntOdometer extends JPanel implements MessageCallback {
         distText.setForeground(textColor);
         add(distText);
 
+        slopeText = new JLabel();
+        slopeText.setFont(font1);
+        slopeText.setText(userPrefs.getString("slope") + " %");
+        slopeText.setForeground(textColor);
+        add(slopeText);
+
         JLabel pwrText = new JLabel();
         pwrText.setFont(font1);
         pwrText.setText(userPrefs.getString("power"));
@@ -119,11 +125,6 @@ public class AntOdometer extends JPanel implements MessageCallback {
         cadenceText.setForeground(textColor);
         add(cadenceText);
 
-        slopeText = new JLabel();
-        slopeText.setFont(font1);
-        slopeText.setText(userPrefs.getString("slope") + " %");
-        slopeText.setForeground(textColor);
-        add(slopeText);
 
         levelText = new JLabel();
         levelText.setFont(font1);
@@ -155,6 +156,12 @@ public class AntOdometer extends JPanel implements MessageCallback {
         distanceLabel.setForeground(Color.WHITE);
         add(distanceLabel);
 
+        slopeLabel = new JLabel();
+        slopeLabel.setFont(font);
+        slopeLabel.setText("0.0");
+        slopeLabel.setForeground(Color.WHITE);
+        add(slopeLabel);
+
         powerLabel = new JLabel();
         powerLabel.setFont(font);
         powerLabel.setText("0");
@@ -173,11 +180,6 @@ public class AntOdometer extends JPanel implements MessageCallback {
         cadenceLabel.setForeground(Color.WHITE);
         add(cadenceLabel);
 
-        slopeLabel = new JLabel();
-        slopeLabel.setFont(font);
-        slopeLabel.setText("0.0");
-        slopeLabel.setForeground(Color.WHITE);
-        add(slopeLabel);
 
         elevationLabel = new JLabel();
         elevationLabel.setFont(font);

@@ -311,7 +311,10 @@ public class TrainerListener implements MessageCallback {
                 // the expected power
                 // TODO: in erg mode we need to send target power to bridge, what about training mode?
                 // check this
-
+                if (trainingItem == null) {
+                    logger.warn("Waiting for initial TRAININGITEM");
+                    return null;
+                }
                 telemetry.setTargetPower(trainingItem.getPower());
                 double ratio = ((double) watts / trainingItem.getPower());
                 // speed is video speed * power ratio

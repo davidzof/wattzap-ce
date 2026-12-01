@@ -42,7 +42,7 @@ import com.wattzap.model.UserPreferences;
 public class MainFrame extends JFrame implements ActionListener,
 		MessageCallback {
 	private static final long serialVersionUID = -4597500546349817204L;
-	private static final String appName = "WattzAp v3.0.0 (20 September 2026)";
+	private static final String appName = "WattzAp v3.1.0 (1 December 2026)";
 
 	private Logger logger = LogManager.getLogger("Main Frame");
 
@@ -84,10 +84,7 @@ public class MainFrame extends JFrame implements ActionListener,
 			// remember position and size
 			Rectangle r = this.getBounds();
 			UserPreferences.INSTANCE.setMainBounds(r);
-
-			// this.invalidate();
 			this.validate();
-			// this.revalidate(); JDK 1.7 only
 
 			break;
 		}
