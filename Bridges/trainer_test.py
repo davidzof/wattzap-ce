@@ -1,5 +1,17 @@
 #!/usr/bin/env python3
+# Wattzap Test Harness
+#
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#
+# Licensed under the PolyForm Noncommercial License 1.0.0.
+# Commercial use requires separate written permission
+# from the copyright holder.
+#
+# https://polyformproject.org/licenses/noncommercial/1.0.0/
 import argparse
+import asyncio
+from pathlib import Path
+from web_server import WebServer
 import json
 import random
 import socket
@@ -52,11 +64,46 @@ def parse_args():
         default=5.0,
         help="seconds between simulated gear changes in power mode (default: 5)",
     )
+    parser.add_argument("--web", action="store_true", help="serve the Three.js app and simulated telemetry")
+    parser.add_argument("--web-host", default="127.0.0.1")
+    parser.add_argument("--web-port", type=int, default=28774)
     return parser.parse_args()
 
 
+async def web_main(args):
+    def received(control):
+        print('[BROWSER CONTROL]',control,flush=True)
+    server=WebServer(Path(__file__).parent,args.web_host,args.web_port,received)
+    await server.start()
+    gear_count=max(1,args.gear_count)
+    gear=max(1,min(gear_count,args.start_gear))
+    direction=1
+    interval=max(.5,args.gear_change_seconds)
+    next_change=asyncio.get_running_loop().time()+interval
+    target=args.power_only if args.power_only is not None else TARGET_POWER
+    print('[TEST] Simulating power, cadence, HR and gear; Ctrl+C to stop')
+    try:
+        while True:
+            now=asyncio.get_running_loop().time()
+            if now>=next_change:
+                gear+=direction
+                if gear>=gear_count: gear=gear_count;direction=-1
+                if gear<=1: gear=1;direction=1
+                next_change=now+interval
+            sample={'power':max(0,round(random.gauss(target,10))),
+                    'cadence':max(0,round(random.gauss(TARGET_CADENCE,3))),
+                    'heartRate':max(0,round(random.gauss(TARGET_HEART_RATE,2))),
+                    'gear':gear,'gearCount':gear_count}
+            await server.publish(sample)
+            await asyncio.sleep(1)
+    finally:
+        await server.close()
+
 def main():
     args = parse_args()
+    if args.web:
+        asyncio.run(web_main(args))
+        return
     power_only = args.power_only is not None
     target_power = args.power_only if power_only else TARGET_POWER
 

@@ -1,8 +1,20 @@
 #!/usr/bin/env python3
+"""
+Wattzap Hardware Bridge
+
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+Licensed under the PolyForm Noncommercial License 1.0.0.
+Commercial use requires separate written permission
+from the copyright holder.
+
+https://polyformproject.org/licenses/noncommercial/1.0.0/
+"""
 import argparse, asyncio, json, socket, struct, sys, threading, time
 from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
+from web_server import WebServer
 
 try:
     from bleak import BleakClient, BleakScanner
@@ -211,6 +223,22 @@ class WattzAp:
 
     def close(self):
         self._disconnect()
+
+class BrowserTransport:
+    """Expose the existing synchronous send interface to BLE notification callbacks."""
+    def __init__(self, server):
+        self.server=server
+        self.loop=asyncio.get_running_loop()
+
+    def send(self, data):
+        if not data: return
+        def schedule():
+            asyncio.create_task(self.server.publish(data))
+        self.loop.call_soon_threadsafe(schedule)
+
+    def close(self):
+        pass
+
 
 @dataclass
 class Dev:
@@ -1155,6 +1183,9 @@ async def main():
         "--calibrate",action="store_true",
         help="run FTMS spin-down calibration on the configured trainer and exit")
     ap.add_argument("--host",default=HOST); ap.add_argument("--port",type=int,default=PORT)
+    ap.add_argument("--web",action="store_true",help="serve the browser and WebSocket telemetry")
+    ap.add_argument("--web-host",default="127.0.0.1")
+    ap.add_argument("--web-port",type=int,default=28774)
     ap.add_argument(
         "--gradient-scale",
         type=float,
@@ -1281,10 +1312,23 @@ async def main():
             f"gear1={a.gear_resistance_min:.3f}, "
             f"gear{MAX_VIRTUAL_GEAR}={a.gear_resistance_max:.3f}, "
             f"gradient={a.gradient_resistance:.3f}/%")
-    w=WattzAp(a.host,a.port); tasks=[]
     control_state=ControlState()
     gears=VirtualGears()
-    tasks.append(asyncio.create_task(receive_controls(w,control_state)))
+    web_server=None
+    if a.web:
+        def on_control(message):
+            if "targetPower" in message:
+                control_state.set_target_power(message["targetPower"])
+            elif "gradient" in message:
+                control_state.set_gradient(message["gradient"])
+        web_server=WebServer(Path(__file__).parent,a.web_host,a.web_port,on_control)
+        await web_server.start()
+        w=BrowserTransport(web_server)
+    else:
+        w=WattzAp(a.host,a.port)
+    tasks=[]
+    if not a.web:
+        tasks.append(asyncio.create_task(receive_controls(w,control_state)))
     if cfg.get("trainer"):
         tasks.append(asyncio.create_task(
             keep_ftms(
@@ -1324,6 +1368,7 @@ async def main():
         for t in tasks: t.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
         w.close()
+        if web_server: await web_server.close()
         return
     try:
         await asyncio.gather(*tasks)
@@ -1331,6 +1376,7 @@ async def main():
         for t in tasks:t.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
         w.close()
+        if web_server: await web_server.close()
 
 
 
