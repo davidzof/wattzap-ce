@@ -31,6 +31,11 @@ decouples the data hardware support available in Java.
 Latest Release
 ==============
 
+Version 3.1.0 December 3rd 2026
+-------------------------------
++ fix issues in erg mode #118
++ modernize training display #119
+
 Version 3.0.0 October 19th 2026
 
 3.0.0 Release Notes
