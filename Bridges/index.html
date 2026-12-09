@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<!--
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+Licensed under the PolyForm Noncommercial License 1.0.0.
+Commercial use requires separate written permission
+from the copyright holder.
+
+https://polyformproject.org/licenses/noncommercial/1.0.0/
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wattzap — GPX 3D prototype</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#8db4d0;color:white;font:14px system-ui,sans-serif}canvas{display:block}#panel{position:absolute;top:14px;left:14px;background:#15232cdd;padding:16px;border-radius:10px;width:270px;box-shadow:0 5px 20px #0005}h2{margin:0 0 10px;font-size:17px}label{display:block;margin:9px 0 4px}input[type=file]{width:100%;font-size:12px}input[type=range]{width:100%}button{background:#4da2db;border:0;color:white;border-radius:5px;padding:8px 12px;cursor:pointer;margin-top:8px}#stats{margin-top:12px;line-height:1.7;font-variant-numeric:tabular-nums}#status{color:#d7e6ed;font-size:12px;margin-top:10px}small{color:#d7e6ed}#help{position:absolute;bottom:186px;right:14px;left:auto;max-width:350px;background:#15232cbb;padding:8px 12px;border-radius:6px}
+#rideHud{position:absolute;bottom:10px;left:14px;right:14px;height:158px;background:#15232ce8;border-radius:10px;padding:12px 15px;box-sizing:border-box;box-shadow:0 5px 20px #0005;pointer-events:none}#odometer{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;font-variant-numeric:tabular-nums}#odoValue,#hudPower,#hudGear{font-size:26px;line-height:1}#odometer .hudLabel{font-size:10px;letter-spacing:1.5px;color:#b9d5e4;margin-right:10px}#odometer .hudUnit{font-size:11px;color:#b9d5e4}#odometer .hudSep{color:#8096a4;margin:0 4px}#profile{width:100%;height:85px;display:block;margin-top:6px}#profileInfo{font-size:11px;color:#c5dce9;line-height:16px}#startPosition{accent-color:#64c5f5}#help{font-size:11px}@media(max-width:650px){#panel{width:220px;padding:10px}#rideHud{height:145px}#profile{height:73px}#help{display:none}}
+#panel{z-index:20;box-sizing:border-box;max-height:calc(100vh - 195px);overflow-y:auto;transition:width .15s ease,padding .15s ease}
+#panelHeader{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#panelHeader h2{margin:0;font-size:15px;white-space:nowrap}
+#panelToggle{margin:0;padding:2px 8px;font-size:20px;line-height:1.25;background:#36556a;cursor:pointer}
+#panel.collapsed{width:auto;min-width:155px;padding:9px 12px;overflow:visible}
+#panel.collapsed #panelContent{display:none}
+#panel.collapsed #panelToggle{font-size:17px}
+#loadingOverlay{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:#101d28a8}#loadingOverlay[hidden]{display:none}#loadingBox{background:#15232c;padding:24px 36px;border-radius:12px;text-align:center;box-shadow:0 5px 25px #0005;min-width:220px}#loadingSpinner{width:32px;height:32px;border:4px solid #ffffff30;border-top-color:#64c5f5;border-radius:50%;margin:0 auto 16px;animation:loadingSpin .8s linear infinite}@keyframes loadingSpin{to{transform:rotate(360deg)}}#loadingStage{margin-top:8px;color:#c5dce9;font-size:13px}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="loadingOverlay" hidden role="status" aria-live="polite"><div id="loadingBox"><div id="loadingSpinner" aria-hidden="true"></div><strong>Loading…</strong><div id="loadingStage"></div></div></div>
+<div id="panel"><div id="panelHeader"><h2>Wattzap 3D</h2><button type="button" id="panelToggle" aria-controls="panelContent" aria-expanded="true" title="Minimise settings">−</button></div><div id="panelContent">
+<label>GPX route</label><input type="file" id="file" accept=".gpx,application/gpx+xml,application/xml,text/xml">
+<label>Copernicus terrain (.dem.json)</label><input type="file" id="demFile" accept=".json,.dem.json"><div id="live" style="margin-top:10px;padding:9px;background:#243b48;border-radius:6px;line-height:1.65">WebSocket: connecting…<br>Power: — · Cadence: —<br>Gear: — · HR: —</div>
+<label>Start position: <span id="startLabel">0.00 km</span></label><input id="startPosition" type="range" min="0" max="1000" value="0" step="1">
+<label for="riderWeight">Rider weight (kg)</label><input id="riderWeight" type="number" min="25" max="250" step="0.5" value="75" style="width:85px"> <small>+ 10 kg bicycle/equipment</small>
+<label for="treeDensity">Tree density: <span id="densityLabel">20,000 target</span> · <span id="treeCountLabel">—</span></label><input id="treeDensity" type="range" min="0" max="40000" step="5000" value="20000">
+<small id="buildingCount">Buildings: —</small><label>Camera</label><select id="cameraMode"><option value="ride">Rider view</option><option value="chase">Chase view</option><option value="overview">Overview</option></select>
+<div><button id="pause">Pause</button> <button id="restart">Restart</button> <button id="exportRide" disabled>Save ride GPX</button></div>
+
+<div id="status">Choose a GPX file to generate a landscape.</div>
+</div></div><div id="rideHud"><div id="odometer"><span class="hudLabel">ODOMETER</span><strong id="odoValue">0.00</strong><span class="hudUnit">km</span><span class="hudSep">/</span><span id="routeLength">—</span><span class="hudUnit">km</span><span class="hudSep">·</span><span id="currentSpeed">0.0</span><span class="hudUnit">km/h</span><span class="hudSep">·</span><span class="hudLabel">GRADE</span><strong id="hudGradient">—</strong><span class="hudUnit">%</span><span class="hudSep">·</span><span class="hudLabel">ELEVATION</span><strong id="hudElevation">—</strong><span class="hudUnit">m</span><span class="hudSep">·</span><span class="hudLabel">POWER</span><strong id="hudPower">—</strong><span class="hudUnit">W</span><span class="hudSep">·</span><span class="hudLabel">CADENCE</span><strong id="hudCadence">—</strong><span class="hudUnit">rpm</span><span class="hudSep">·</span><span class="hudLabel">HR</span><strong id="hudHeartRate">—</strong><span class="hudUnit">bpm</span><span class="hudSep">·</span><span class="hudLabel">GEAR</span><strong id="hudGear">—</strong><span class="hudUnit" id="hudGearCount"></span></div><canvas id="profile" aria-label="Route elevation profile"></canvas><div id="profileInfo">Load a GPX route to display its elevation profile</div></div>
+<script type="module">
+import * as THREE from 'three';
+const $=id=>document.getElementById(id);
+$('panelToggle').addEventListener('click',()=>{
+  const collapsed=$('panel').classList.toggle('collapsed');
+  $('panelToggle').textContent=collapsed?'+':'−';
+  $('panelToggle').title=collapsed?'Expand settings':'Minimise settings';
+  $('panelToggle').setAttribute('aria-expanded',String(!collapsed));
+});
+let telemetry=null, ws=null, physicsSpeed=0, lastGradeSent=null, lastControlAt=0, lastTelemetryAt=0;
+function connectWebSocket(){
+  ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`);
+  ws.onopen=()=>{$('live').firstChild.textContent='WebSocket: connected';};
+  ws.onmessage=e=>{try{const m=JSON.parse(e.data);telemetry={...(telemetry||{}),...m};lastTelemetryAt=performance.now();
+    $('live').innerHTML=`WebSocket: connected<br>Power: ${telemetry.power??'—'} W · Cadence: ${telemetry.cadence??'—'} rpm<br>Gear: ${telemetry.gear??'—'} / ${telemetry.gearCount??'—'} · HR: ${telemetry.heartRate??'—'} bpm`;
+  }catch(err){console.warn(err)}};
+  ws.onclose=()=>{$('live').textContent='WebSocket: disconnected — retrying';telemetry=null;physicsSpeed=0;setTimeout(connectWebSocket,2000)};
+  ws.onerror=()=>ws.close();
+}
+connectWebSocket();
+// Simple power-to-speed model; independent of trainer gearing/resistance.
+// Rider mass from UI + 10kg bike/equipment, Crr .004, CdA .35m², air density 1.225kg/m³.
+function updateSpeed(power,grade,dt){
+  const v=physicsSpeed, riderKg=Number($('riderWeight').value), mass=(Number.isFinite(riderKg)&&riderKg>=25&&riderKg<=250?riderKg:75)+10, slope=Math.atan(grade/100);
+  const resist=mass*9.81*(Math.sin(slope)+.004*Math.cos(slope))+.5*1.225*.35*v*v;
+  // Below walking speed, model starting torque rather than dividing power by
+  // an arbitrary 1.5 m/s floor. This lets the rider restart on steep climbs.
+  // Cap starting force to avoid unrealistically infinite torque at zero speed.
+  const drive=power>0 ? Math.min(550,.97*power/Math.max(v,.35)) : 0;
+  physicsSpeed=Math.max(0,Math.min(35,v+Math.max(-5,Math.min(5,(drive-resist)/mass))*dt));
+  return physicsSpeed;
+}
+function sendGradient(grade,now){
+  if(ws?.readyState!==WebSocket.OPEN)return;
+  if(now-lastControlAt<1000)return;
+  if(lastGradeSent!==null&&Math.abs(grade-lastGradeSent)<.1&&now-lastControlAt<5000)return;
+  ws.send(JSON.stringify({type:'control',gradient:Number(grade.toFixed(2))}));
+  lastGradeSent=grade;lastControlAt=now;
+}
+
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x99c8e6);scene.fog=new THREE.FogExp2(0x99c8e6,0.00055);
+const rideFog=scene.fog;
+const camera=new THREE.PerspectiveCamera(73,innerWidth/innerHeight,0.2,12000);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.prepend(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xd5edff,0x56704d,2.1));const sun=new THREE.DirectionalLight(0xffe9bc,2.1);sun.position.set(-300,500,-200);scene.add(sun);
+const world=new THREE.Group();scene.add(world);
+// Lightweight procedural cyclist. Local +Z is forward; metres throughout.
+const cyclist=new THREE.Group();scene.add(cyclist);cyclist.visible=false;
+const cm={};for(const [k,c] of Object.entries({red:0xd52c38,black:0x20232a,metal:0x9ca5aa,skin:0xe7b18d,jersey:0xffffff,white:0xf4f4ed,hair:0xd9b451,shoe:0x242830}))cm[k]=new THREE.MeshStandardMaterial({color:c,roughness:.8});
+const ballGeo=new THREE.SphereGeometry(1,12,8),tubeGeo=new THREE.CylinderGeometry(1,1,1,8),upAxis=new THREE.Vector3(0,1,0);
+function oval(parent,k,x,y,z,a,b,c){const m=new THREE.Mesh(ballGeo,cm[k]);m.position.set(x,y,z);m.scale.set(a,b,c);parent.add(m);return m;}
+function rod(parent,k,r){const m=new THREE.Mesh(tubeGeo,cm[k]);m.userData.r=r;parent.add(m);return m;}
+function link(m,a,b){m.position.copy(a).add(b).multiplyScalar(.5);const d=new THREE.Vector3().subVectors(b,a);m.scale.set(m.userData.r,d.length(),m.userData.r);m.quaternion.setFromUnitVectors(upAxis,d.normalize());}
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+function bar(k,r,a,b,parent=cyclist){const m=rod(parent,k,r);link(m,V(...a),V(...b));return m;}
+const wheels=[];for(const z of [-.53,.53]){const g=new THREE.Group();g.position.set(0,.34,z);cyclist.add(g);wheels.push(g);const tire=new THREE.Mesh(new THREE.TorusGeometry(.32,.023,8,36),cm.black);tire.rotation.y=Math.PI/2;g.add(tire);const rim=new THREE.Mesh(new THREE.TorusGeometry(.292,.008,6,32),cm.metal);rim.rotation.y=Math.PI/2;g.add(rim);for(let i=0;i<12;i++){const a=i*Math.PI/6;bar('metal',.0025,[0,0,0],[0,.29*Math.cos(a),.29*Math.sin(a)],g);}oval(g,'metal',0,0,0,.06,.035,.035);}
+const bb=[0,.29,-.03],seat=[0,.94,-.19],head=[0,.87,.40],rear=[0,.34,-.53],front=[0,.34,.53];
+for(const [a,b] of [[bb,seat],[seat,head],[head,bb],[rear,bb],[rear,seat],[head,front]])bar('red',.022,a,b);
+bar('metal',.018,seat,[0,1.01,-.21]);oval(cyclist,'black',0,1.015,-.21,.085,.025,.145);
+bar('black',.016,head,[0,1.01,.45]);bar('black',.014,[-.20,1.01,.45],[.20,1.01,.45]);for(const s of [-1,1]){bar('black',.014,[s*.20,1.01,.45],[s*.20,.93,.51]);bar('black',.014,[s*.20,.93,.51],[s*.20,.88,.43]);}
+// Seated rider, leaning forward over the bars.
+oval(cyclist,'black',0,1.10,-.19,.175,.135,.16);
+// World champion jersey: white with five rainbow bands around the torso.
+const jerseyCanvas=document.createElement('canvas');jerseyCanvas.width=512;jerseyCanvas.height=512;
+const jerseyCtx=jerseyCanvas.getContext('2d');jerseyCtx.fillStyle='#ffffff';jerseyCtx.fillRect(0,0,512,512);
+['#0072bc','#e32636','#171717','#f9d616','#009b49'].forEach((colour,i)=>{jerseyCtx.fillStyle=colour;jerseyCtx.fillRect(0,201+i*22,512,22);});
+const jerseyTexture=new THREE.CanvasTexture(jerseyCanvas);jerseyTexture.colorSpace=THREE.SRGBColorSpace;
+const torso=oval(cyclist,'jersey',0,1.34,.015,.185,.29,.115);torso.rotation.x=.68;
+torso.material=new THREE.MeshStandardMaterial({color:0xffffff,map:jerseyTexture,roughness:.8});
+const shoulders=oval(cyclist,'jersey',0,1.49,.14,.205,.105,.12);shoulders.rotation.x=.55;
+bar('skin',.055,[0,1.49,.15],[0,1.60,.22]);oval(cyclist,'skin',0,1.65,.24,.09,.115,.095);oval(cyclist,'white',0,1.71,.23,.112,.087,.128);
+for(const x of [-.065,0,.065]){const vent=oval(cyclist,'black',x,1.765,.18,.014,.012,.055);vent.rotation.x=.15;}
+oval(cyclist,'hair',0,1.64,.125,.068,.065,.035);
+const pony=new THREE.Group();pony.position.set(0,1.62,.10);cyclist.add(pony);oval(pony,'hair',0,-.045,-.045,.039,.083,.04);oval(pony,'hair',.008,-.135,-.07,.03,.073,.032);oval(pony,'hair',.014,-.20,-.075,.022,.045,.025);
+const legs=[];for(const s of [-1,1]){const x=s*.12;bar('jersey',.065,[s*.16,1.48,.13],[s*.21,1.35,.23]);bar('skin',.043,[s*.21,1.35,.23],[s*.20,1.02,.45]);oval(cyclist,'black',s*.20,1.01,.45,.043,.035,.045);legs.push({s,hip:V(x,1.10,-.19),thigh:rod(cyclist,'black',.078),shin:rod(cyclist,'skin',.047),sock:rod(cyclist,'white',.049),crank:rod(cyclist,'metal',.012),shoe:oval(cyclist,'shoe',0,0,0,.055,.04,.115),pedal:rod(cyclist,'black',.013)});}
+let pedalAngle=0,wheelAngle=0;
+function updateCyclist(pos,dir,speed,cadence,dt,active){cyclist.visible=active;if(!active)return;cyclist.position.copy(pos);cyclist.position.y+=.025;const forward=dir.clone().normalize();const right=new THREE.Vector3().crossVectors(upAxis,forward).normalize();const up=new THREE.Vector3().crossVectors(forward,right).normalize();cyclist.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,up,forward));pedalAngle=(pedalAngle+Math.max(0,cadence)*Math.PI/30*dt)%(Math.PI*2);wheelAngle=(wheelAngle+speed/.34*dt)%(Math.PI*2);for(const w of wheels)w.rotation.x=wheelAngle;pony.rotation.z=.10*Math.sin(pedalAngle);for(const l of legs){const a=pedalAngle+(l.s<0?Math.PI:0),x=l.s*.12;const pedal=V(x,.29+.17*Math.cos(a),-.03+.17*Math.sin(a));const ankle=pedal.clone().add(V(0,.055,-.045));const delta=ankle.clone().sub(l.hip),dist=Math.max(.001,delta.length()),axis=delta.clone().normalize();const bend=V(0,-axis.z,axis.y).normalize().negate();const len=.46,along=dist/2;const knee=l.hip.clone().addScaledVector(axis,along).addScaledVector(bend,Math.sqrt(Math.max(0,len*len-along*along)));link(l.thigh,l.hip,knee);const sockTop=ankle.clone().lerp(knee,.25);link(l.shin,knee,sockTop);link(l.sock,sockTop,ankle);l.shoe.position.copy(pedal).add(V(0,.035,.025));link(l.crank,V(x,.29,-.03),pedal);link(l.pedal,pedal.clone().add(V(-.055,0,0)),pedal.clone().add(V(.055,0,0)));}}
+
+const roadMat=new THREE.MeshStandardMaterial({color:0x464b4e,roughness:0.96,side:THREE.DoubleSide});const grassMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,side:THREE.DoubleSide});const lineMat=new THREE.MeshBasicMaterial({color:0xece9d4,side:THREE.DoubleSide});
+// Procedural, repeatable ground detail: no external image downloads.
+function groundTexture(){
+  const c=document.createElement('canvas');c.width=c.height=256;
+  const ctx=c.getContext('2d');ctx.fillStyle='#d2d7c3';ctx.fillRect(0,0,256,256);
+  let seed=73421;const rnd=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296};
+  for(let i=0;i<7500;i++){
+    const x=rnd()*256,y=rnd()*256,r=.25+rnd()*2.1;
+    ctx.fillStyle=rnd()<.55?'rgba(62,88,46,.12)':'rgba(244,234,194,.19)';
+    ctx.fillRect(x,y,r,r*2.5);
+  }
+  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;
+  t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=4;
+  return t;
+}
+grassMat.map=groundTexture();grassMat.needsUpdate=true;
+
+// Small crossed grass cards, adapted from Golden Hour Ride's roadside technique.
+function grassBladeTexture(){
+  const c=document.createElement('canvas');c.width=c.height=128;
+  const ctx=c.getContext('2d');let seed=32971;
+  const rnd=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296};
+  for(let i=0;i<26;i++){
+    const x=12+rnd()*104,h=55+rnd()*68,lean=(rnd()-.5)*38,w=2+rnd()*3;
+    const g=ctx.createLinearGradient(0,128,0,128-h);
+    g.addColorStop(0,'#354e1c');g.addColorStop(.65,'#779b38');
+    g.addColorStop(1,rnd()<.3?'#d0c078':'#9ab45b');
+    ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(x-w/2,128);
+    ctx.quadraticCurveTo(x+lean*.3,128-h*.6,x+lean,128-h);
+    ctx.quadraticCurveTo(x+lean*.3+w*.4,128-h*.6,x+w/2,128);ctx.fill();
+  }
+  const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=4;
+  return tex;
+}
+const vergeGrassMat=new THREE.MeshStandardMaterial({
+  map:grassBladeTexture(),transparent:false,alphaTest:.42,side:THREE.DoubleSide,
+  roughness:1,depthWrite:true
+});
+const bladePlanes=[];
+for(let k=0;k<3;k++){
+  const g=new THREE.PlaneGeometry(1,1);
+  g.translate(0,.5,0);g.rotateY(k*Math.PI/3);bladePlanes.push(g);
+}
+const bladeGeo=new THREE.BufferGeometry();
+{
+  const positions=[],normals=[],uvs=[],indices=[];
+  for(const part of bladePlanes){
+    const a=part.attributes.position,n=part.attributes.normal,u=part.attributes.uv;
+    const start=positions.length/3;
+    for(let i=0;i<a.count;i++){
+      positions.push(a.getX(i),a.getY(i),a.getZ(i));
+      normals.push(n.getX(i),n.getY(i),n.getZ(i));uvs.push(u.getX(i),u.getY(i));
+    }
+    for(const idx of part.index.array)indices.push(start+idx);
+    part.dispose();
+  }
+  bladeGeo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  bladeGeo.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+  bladeGeo.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+  bladeGeo.setIndex(indices);
+}
+let grassChunks=[];
+function buildRoadsideGrass(samples,index,terrainHeight){
+  grassChunks=[];
+  const chunkMeters=260,perMeter=1.5;
+  let seed=987123;const rnd=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296};
+  const dummy=new THREE.Object3D(),color=new THREE.Color();
+  for(let start=0;start<total;start+=chunkMeters){
+    const end=Math.min(total,start+chunkMeters);
+    const count=Math.ceil((end-start)*perMeter),mesh=new THREE.InstancedMesh(bladeGeo,vergeGrassMat,count);
+    let placed=0;
+    for(let i=0;i<count;i++){
+      const d=start+rnd()*(end-start),p=visualSample(d);
+      // Thin out the vegetation near the tree line and remove it above.
+      const chance=1-THREE.MathUtils.smoothstep(p.ele,1650,2100);
+      if(rnd()>chance)continue;
+      const t=visualTangent(d),side=rnd()<.5?-1:1;
+      const off=3.65+Math.pow(rnd(),1.25)*9.5;
+      const x=p.x-side*t.z*off,z=p.z+side*t.x*off;
+      if(index.nearest(x,z).dist<3.55)continue; // Other switchback nearby.
+      const y=terrainHeight(x,z,p.y-.04);
+      // Grass sits just above the generated terrain, without touching asphalt.
+      const height=.32+rnd()*.55,width=.45+rnd()*.48;
+      dummy.position.set(x,y-.035,z);
+      dummy.rotation.set(0,rnd()*Math.PI*2,0);dummy.scale.set(width,height,width);
+      dummy.updateMatrix();mesh.setMatrixAt(placed,dummy.matrix);
+      color.setHSL(.18+rnd()*.09,.30+rnd()*.22,.50+rnd()*.19);
+      mesh.setColorAt(placed,color);placed++;
+    }
+    if(!placed){mesh.geometry=bladeGeo;continue}
+    mesh.count=placed;mesh.instanceMatrix.needsUpdate=true;
+    if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+    mesh.frustumCulled=false;mesh.visible=false;
+    world.add(mesh);grassChunks.push({mesh,start,end});
+  }
+}
+function updateRoadsideGrass(){
+  // Limit draw calls: render only chunks near the current riding position.
+  const overview=$('cameraMode').value==='overview';
+  for(const c of grassChunks)c.mesh.visible=!overview&&c.end>=progress-180&&c.start<=progress+420;
+}
+let ridePoints=[],rideStartTime=null,lastRideRecordAt=-Infinity,routeFileName='ride';
+let route=[],visualRoute=[],total=0,progress=0,paused=false,overviewTarget=new THREE.Vector3(),overviewRadius=400;
+let overviewAzimuth=Math.PI/4,overviewElevation=.85,overviewZoom=1,dragging=false,lastMouseX=0,lastMouseY=0;
+renderer.domElement.addEventListener('pointerdown',e=>{if($('cameraMode').value!=='overview')return;dragging=true;lastMouseX=e.clientX;lastMouseY=e.clientY;renderer.domElement.setPointerCapture(e.pointerId)});
+renderer.domElement.addEventListener('pointerup',()=>dragging=false);
+renderer.domElement.addEventListener('pointermove',e=>{if(!dragging)return;overviewAzimuth-=(e.clientX-lastMouseX)*.006;overviewElevation=THREE.MathUtils.clamp(overviewElevation+(e.clientY-lastMouseY)*.006,.15,1.52);lastMouseX=e.clientX;lastMouseY=e.clientY});
+renderer.domElement.addEventListener('wheel',e=>{if($('cameraMode').value!=='overview')return;e.preventDefault();overviewZoom=THREE.MathUtils.clamp(overviewZoom*Math.exp(e.deltaY*.001),.12,8)},{passive:false});
+function disposeWorld(){grassChunks=[];while(world.children.length){const obj=world.children[0];world.remove(obj);obj.traverse(o=>{if(o.geometry&&o.geometry!==bladeGeo)o.geometry.dispose();if(o.material&&!Array.isArray(o.material)&&![roadMat,grassMat,lineMat].includes(o.material))o.material.dispose()})}}
+let routeOrigin=null;
+let elevationProfile=null;
+const MAX_ROAD_GRADE=0.15;
+function parseGPX(xml){const doc=new DOMParser().parseFromString(xml,'application/xml');if(doc.querySelector('parsererror'))throw Error('Invalid XML');let nodes=[...doc.getElementsByTagNameNS('*','trkpt')];if(nodes.length<2)nodes=[...doc.getElementsByTagNameNS('*','rtept')];if(nodes.length<2)throw Error('No GPX track or route with at least two points');const raw=[];for(const n of nodes){const lat=Number(n.getAttribute('lat')),lon=Number(n.getAttribute('lon'));const eleNode=[...n.children].find(c=>c.localName==='ele');const ele=eleNode?Number(eleNode.textContent):NaN;if(Number.isFinite(lat)&&Number.isFinite(lon))raw.push({lat,lon,ele})}if(raw.length<2)throw Error('No valid coordinates');const lat0=raw[0].lat*Math.PI/180,lon0=raw[0].lon,latBase=raw[0].lat,earth=6371000;routeOrigin=[latBase,lon0];const baseEle=Number.isFinite(raw[0].ele)?raw[0].ele:0;let pts=[],d=0;for(const p of raw){const x=(p.lon-lon0)*Math.PI/180*earth*Math.cos(lat0),z=-(p.lat-latBase)*Math.PI/180*earth;const y=Number.isFinite(p.ele)?p.ele-baseEle:0;const prev=pts[pts.length-1];if(prev){const step=Math.hypot(x-prev.x,z-prev.z);if(step<0.2)continue;d+=step}pts.push({x,y,z,d,ele:Number.isFinite(p.ele)?p.ele:baseEle})}if(pts.length<2)throw Error('Route has no horizontal length');return pts}
+function rawSample(d){d=Math.max(0,Math.min(total,d));let lo=0,hi=route.length-1;while(lo+1<hi){let m=(lo+hi)>>1;if(route[m].d<d)lo=m;else hi=m}const a=route[lo],b=route[hi],t=(d-a.d)/Math.max(0.001,b.d-a.d);return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t,ele:a.ele+(b.ele-a.ele)*t}}
+// A separate elevation profile preserves the original GPX and horizontal spline.
+function sample(d){
+  const p=rawSample(d);
+  if(!elevationProfile)return p;
+  const {values,step,base}=elevationProfile;
+  const u=Math.max(0,Math.min(values.length-1,d/step));
+  const i=Math.min(values.length-2,Math.floor(u)),f=u-i;
+  const ele=values[i]*(1-f)+values[i+1]*f;
+  return {...p,ele,y:ele-base};
+}
+function prepareElevationProfile(){
+  elevationProfile=null;
+  const n=Math.max(1,Math.ceil(total)),step=total/n;
+  const raw=new Float64Array(n+1),limit=new Float64Array(n+1);
+  let previous=null;
+  for(let i=0;i<=n;i++){
+    const d=i*step,p=visualSample(d);raw[i]=p.ele;
+    if(previous)limit[i]=MAX_ROAD_GRADE*Math.min(step,Math.hypot(p.x-previous.x,p.z-previous.z));
+    previous=p;
+  }
+  // Gaussian window: +/-20 m, sigma 10 m. Renormalise at endpoints.
+  const radius=Math.min(n,Math.floor(20/step)),weights=[];
+  for(let k=0;k<=radius;k++)weights.push(Math.exp(-0.5*(k*step/10)**2));
+  const low=new Float64Array(n+1),high=new Float64Array(n+1);
+  for(let i=0;i<=n;i++){
+    let sum=0,w=0;
+    for(let k=Math.max(-radius,-i);k<=Math.min(radius,n-i);k++){
+      const a=weights[Math.abs(k)];sum+=a*raw[i+k];w+=a;
+    }
+    low[i]=high[i]=sum/w;
+  }
+  // Two-sided slope envelopes distribute corrections around steep spikes
+  // instead of accumulating elevation error along the route.
+  for(let i=1;i<=n;i++){
+    low[i]=Math.min(low[i],low[i-1]+limit[i]);
+    high[i]=Math.max(high[i],high[i-1]-limit[i]);
+  }
+  for(let i=n-1;i>=0;i--){
+    low[i]=Math.min(low[i],low[i+1]+limit[i+1]);
+    high[i]=Math.max(high[i],high[i+1]-limit[i+1]);
+  }
+  const values=low.map((v,i)=>(v+high[i])/2);
+  elevationProfile={values,step,base:route[0].ele};
+}
+// Catmull-Rom interpolation in plan only. Original GPX elevations and distances
+// remain available; the separate processed elevation profile drives the ride.
+function visualSample(d){
+  const p=sample(d);
+  if(route.length<4)return p;
+  let lo=0,hi=route.length-1;
+  while(lo+1<hi){const m=(lo+hi)>>1;if(route[m].d<d)lo=m;else hi=m}
+  const a=route[lo],b=route[hi],prev=route[Math.max(0,lo-1)],next=route[Math.min(route.length-1,hi+1)];
+  const span=b.d-a.d,t=THREE.MathUtils.clamp((d-a.d)/Math.max(.001,span),0,1);
+  // Centripetal Catmull-Rom knots in the horizontal plane. Extrapolate
+  // endpoint neighbours to avoid zero knot intervals.
+  const p0=lo>0?prev:{x:2*a.x-b.x,z:2*a.z-b.z};
+  const p3=hi<route.length-1?next:{x:2*b.x-a.x,z:2*b.z-a.z};
+  const knot=(u,v)=>Math.max(.001,Math.sqrt(Math.hypot(v.x-u.x,v.z-u.z)));
+  const h0=knot(p0,a),h1=knot(a,b),h2=knot(b,p3);
+  const calc=k=>{
+    const m0=h1*((a[k]-p0[k])/h0-(b[k]-p0[k])/(h0+h1)+(b[k]-a[k])/h1);
+    const m1=h1*((b[k]-a[k])/h1-(p3[k]-a[k])/(h1+h2)+(p3[k]-b[k])/h2);
+    const t2=t*t,t3=t2*t;
+    return (2*t3-3*t2+1)*a[k]+(t3-2*t2+t)*m0+(-2*t3+3*t2)*b[k]+(t3-t2)*m1;
+  };
+  return {...p,x:calc('x'),z:calc('z')};
+}
+function visualTangent(d){const a=visualSample(Math.max(0,d-4)),b=visualSample(Math.min(total,d+4));return new THREE.Vector3(b.x-a.x,b.y-a.y,b.z-a.z).normalize()}
+// Use a local horizontal normal for constant road width, independent of grade.
+function roadNormal(d){
+  const a=visualSample(Math.max(0,d-.25)),b=visualSample(Math.min(total,d+.25));
+  const dx=b.x-a.x,dz=b.z-a.z,n=Math.hypot(dx,dz)||1;
+  return {x:-dz/n,z:dx/n};
+}
+function tangent(d){const a=sample(Math.max(0,d-3)),b=sample(Math.min(total,d+3));return new THREE.Vector3(b.x-a.x,b.y-a.y,b.z-a.z).normalize()}
+function meshFromStrips(strips,material){const pos=[],uv=[],idx=[];for(const strip of strips){const start=pos.length/3;for(const p of strip){pos.push(p.x,p.y,p.z);uv.push(p.u||0,p.v||0)}for(let i=0;i<strip.length-2;i+=2){idx.push(start+i,start+i+1,start+i+2,start+i+1,start+i+3,start+i+2)}}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();const m=new THREE.Mesh(g,material);world.add(m);return m}
+// A small spatial index lets us check ALL nearby road sections, including
+// switchbacks, instead of only the section that generated a terrain strip.
+function roadIndex(samples){
+  const cell=40, cells=new Map();
+  const key=(x,z)=>`${x},${z}`;
+  for(let i=0;i<samples.length-1;i++){
+    const a=samples[i],b=samples[i+1],margin=20;
+    for(let x=Math.floor((Math.min(a.x,b.x)-margin)/cell);x<=Math.floor((Math.max(a.x,b.x)+margin)/cell);x++)
+      for(let z=Math.floor((Math.min(a.z,b.z)-margin)/cell);z<=Math.floor((Math.max(a.z,b.z)+margin)/cell);z++){
+        const k=key(x,z);if(!cells.has(k))cells.set(k,[]);cells.get(k).push(i);
+      }
+  }
+  function candidates(x,z,r=0){
+    const found=new Set();
+    for(let ix=Math.floor((x-r)/cell);ix<=Math.floor((x+r)/cell);ix++)
+      for(let iz=Math.floor((z-r)/cell);iz<=Math.floor((z+r)/cell);iz++)
+        for(const i of cells.get(key(ix,iz))||[])found.add(i);
+    return found;
+  }
+  function nearest(x,z){
+    let best=Infinity,height=0;
+    for(const i of candidates(x,z,18)){
+      const a=samples[i],b=samples[i+1],dx=b.x-a.x,dz=b.z-a.z;
+      const t=THREE.MathUtils.clamp(((x-a.x)*dx+(z-a.z)*dz)/Math.max(0.00001,dx*dx+dz*dz),0,1);
+      const px=a.x+t*dx,pz=a.z+t*dz,dist=Math.hypot(x-px,z-pz);
+      if(dist<best){best=dist;height=a.y+t*(b.y-a.y)}
+    }
+    return {dist:best,height};
+  }
+  return {nearest,candidates,samples};
+}
+// Test whether the road centreline passes through a terrain triangle in plan.
+// Such triangles must not be drawn: at hairpins they can bridge across the road.
+function inTriangle(p,a,b,c){
+  const cross=(u,v,w)=>(v.x-u.x)*(w.z-u.z)-(v.z-u.z)*(w.x-u.x);
+  const d1=cross(a,b,p),d2=cross(b,c,p),d3=cross(c,a,p);
+  return !(d1<0||d2<0||d3<0)||!(d1>0||d2>0||d3>0);
+}
+function segmentsCross(a,b,c,d){
+  const cross=(u,v,w)=>(v.x-u.x)*(w.z-u.z)-(v.z-u.z)*(w.x-u.x);
+  const ab1=cross(a,b,c),ab2=cross(a,b,d),cd1=cross(c,d,a),cd2=cross(c,d,b);
+  return ((ab1<0&&ab2>0)||(ab1>0&&ab2<0))&&((cd1<0&&cd2>0)||(cd1>0&&cd2<0));
+}
+function terrainTriangleCrossesRoad(a,b,c,index){
+  const minx=Math.min(a.x,b.x,c.x),maxx=Math.max(a.x,b.x,c.x);
+  const minz=Math.min(a.z,b.z,c.z),maxz=Math.max(a.z,b.z,c.z);
+  const cx=(minx+maxx)/2,cz=(minz+maxz)/2,r=Math.hypot(maxx-minx,maxz-minz)/2+4;
+  for(const i of index.candidates(cx,cz,r)){
+    const p=index.samples[i],q=index.samples[i+1];
+    if(Math.max(p.x,q.x)<minx||Math.min(p.x,q.x)>maxx||Math.max(p.z,q.z)<minz||Math.min(p.z,q.z)>maxz)continue;
+    if(inTriangle(p,a,b,c)||inTriangle(q,a,b,c)||segmentsCross(p,q,a,b)||segmentsCross(p,q,b,c)||segmentsCross(p,q,c,a))return true;
+  }
+  return false;
+}
+// Include the asphalt half-width plus a small safety margin. A road can
+// pass very close to a triangle without crossing its centreline boundary.
+function terrainTriangleNearRoad(a,b,c,index,clearance){
+  const minx=Math.min(a.x,b.x,c.x)-clearance,maxx=Math.max(a.x,b.x,c.x)+clearance;
+  const minz=Math.min(a.z,b.z,c.z)-clearance,maxz=Math.max(a.z,b.z,c.z)+clearance;
+  const cx=(minx+maxx)/2,cz=(minz+maxz)/2;
+  const radius=Math.hypot(maxx-minx,maxz-minz)/2;
+  const pointSegmentDistance=(p,u,v)=>{
+    const dx=v.x-u.x,dz=v.z-u.z;
+    const t=THREE.MathUtils.clamp(((p.x-u.x)*dx+(p.z-u.z)*dz)/Math.max(1e-9,dx*dx+dz*dz),0,1);
+    return Math.hypot(p.x-u.x-t*dx,p.z-u.z-t*dz);
+  };
+  for(const i of index.candidates(cx,cz,radius)){
+    const p=index.samples[i],q=index.samples[i+1];
+    if(Math.max(p.x,q.x)<minx||Math.min(p.x,q.x)>maxx||Math.max(p.z,q.z)<minz||Math.min(p.z,q.z)>maxz)continue;
+    for(const v of [a,b,c])if(pointSegmentDistance(v,p,q)<clearance)return true;
+    for(const [u,v] of [[a,b],[b,c],[c,a]]){
+      if(pointSegmentDistance(p,u,v)<clearance||pointSegmentDistance(q,u,v)<clearance)return true;
+    }
+  }
+  return false;
+}
+// Altitude bands blend continuously; height is relative to the GPX start elevation.
+const terrainStops=[
+  [0,0x578b48],[1000,0x67914e],[1450,0x75985b],
+  [1850,0x8b9a6a],[2200,0x85877a],[2700,0x9b9a91],
+  [3200,0xc3c4c0]
+];
+function altitudeColor(meters){
+  for(let i=1;i<terrainStops.length;i++){
+    if(meters<=terrainStops[i][0]){
+      const [lo,a]=terrainStops[i-1],[hi,b]=terrainStops[i];
+      const t=THREE.MathUtils.smoothstep(meters,lo,hi);
+      return new THREE.Color(a).lerp(new THREE.Color(b),t);
+    }
+  }
+  return new THREE.Color(terrainStops.at(-1)[1]);
+}
+// A sparse, world-aligned heightfield. Unlike road-relative strips, every
+// triangle is bounded by a fixed grid cell and cannot stretch across hairpins.
+let demData=null,demOffset=0;
+function makeTerrain(index,samples,baseElevation){
+  const spacing=24,extent=168,cellRadius=Math.ceil(extent/spacing);
+  const occupied=new Set(),key=(ix,iz)=>ix+','+iz;
+  // Fill a corridor around the road, not the entire (potentially huge) GPX bbox.
+  for(const p of samples){
+    const ix=Math.floor(p.x/spacing),iz=Math.floor(p.z/spacing);
+    for(let dx=-cellRadius;dx<=cellRadius;dx++)for(let dz=-cellRadius;dz<=cellRadius;dz++){
+      if(dx*dx+dz*dz<=cellRadius*cellRadius)occupied.add(key(ix+dx,iz+dz));
+    }
+  }
+  const heights=new Map();
+  function demHeight(x,z){
+    if(!demData)return null;
+    const gx=(x-demData.x0)/demData.spacing,gz=(z-demData.z0)/demData.spacing;
+    const ix=Math.floor(gx),iz=Math.floor(gz);
+    if(ix<0||iz<0||ix>=demData.nx-1||iz>=demData.nz-1)return null;
+    const fx=gx-ix,fz=gz-iz,k=iz*demData.nx+ix,h=demData.heights,n=demData.nx;
+    return (h[k]*(1-fx)+h[k+1]*fx)*(1-fz)+(h[k+n]*(1-fx)+h[k+n+1]*fx)*fz-demOffset-baseElevation;
+  }
+  function height(x,z){
+    // Cache by actual world coordinates: fine-grid vertices must not snap to 24 m.
+    const k=key(x,z);
+    if(heights.has(k))return heights.get(k);
+    // Actual Copernicus DEM is authoritative away from the road. Blend the
+    // immediate verge to the road, without changing the road elevation.
+    const real=demHeight(x,z);
+    if(real!==null){
+      const near=index.nearest(x,z);
+      const blend=THREE.MathUtils.smoothstep(near.dist,4.5,25);
+      const result=THREE.MathUtils.lerp(near.height-0.28,real,blend);
+      heights.set(k,result);return result;
+    }
+    // Blend several nearby GPX sections so adjacent hairpins do not form cliffs.
+    // Use the nearest road height right beside the asphalt for accurate fit.
+    const closest=[];
+    for(const i of index.candidates(x,z,190)){
+      const a=samples[i],b=samples[i+1],dx=b.x-a.x,dz=b.z-a.z;
+      const t=THREE.MathUtils.clamp(((x-a.x)*dx+(z-a.z)*dz)/Math.max(.00001,dx*dx+dz*dz),0,1);
+      const dist=Math.hypot(x-(a.x+t*dx),z-(a.z+t*dz));
+      const h=a.y+t*(b.y-a.y);
+      if(closest.length<5||dist<closest[closest.length-1].dist){
+        closest.push({dist,h});closest.sort((a,b)=>a.dist-b.dist);
+        if(closest.length>5)closest.pop();
+      }
+    }
+    if(!closest.length){heights.set(k,0);return 0;}
+    let weight=0,sum=0;
+    for(const n of closest){const w=1/Math.pow(Math.max(7,n.dist),2);weight+=w;sum+=n.h*w;}
+    const nearest=closest[0],blend=THREE.MathUtils.smoothstep(nearest.dist,8,65);
+    const noise=(Math.sin(x*.006)*Math.cos(z*.009)*4+Math.sin(x*.017+z*.011)*1.5)*blend;
+    const result=THREE.MathUtils.lerp(nearest.h-.34,sum/weight-.34+noise,blend);
+    heights.set(k,result);return result;
+  }
+  // Bilinear interpolation matches the triangles' terrain heights closely.
+  function surface(x,z){
+    const ix=Math.floor(x/spacing),iz=Math.floor(z/spacing);
+    const fx=x/spacing-ix,fz=z/spacing-iz;
+    const h00=height(ix*spacing,iz*spacing),h10=height((ix+1)*spacing,iz*spacing);
+    const h01=height(ix*spacing,(iz+1)*spacing),h11=height((ix+1)*spacing,(iz+1)*spacing);
+    // The mesh uses the 00 -> 11 diagonal.
+    return fx>=fz?h00+(h10-h00)*fx+(h11-h10)*fz:h00+(h11-h01)*fx+(h01-h00)*fz;
+  }
+  // Steep hillsides become exposed rock instead of grass. The slope is
+  // calculated in world metres from the same elevation model as the mesh.
+  function terrainColour(x,z,y){
+    const r=6;
+    const gx=(height(x+r,z)-height(x-r,z))/(2*r);
+    const gz=(height(x,z+r)-height(x,z-r))/(2*r);
+    const grade=Math.hypot(gx,gz); // rise/run, e.g. 0.65 = 65% slope
+    const rock=THREE.MathUtils.smoothstep(grade,0.45,0.85);
+    const grassy=altitudeColor(baseElevation+y);
+    const stone=new THREE.Color(0x77776e);
+    stone.multiplyScalar(0.88+0.12*(0.5+0.5*Math.sin(x*.047+z*.063)));
+    return grassy.lerp(stone,rock);
+  }
+  function validTerrain(x,z){
+    // A DEM height does not imply a visible terrain triangle. Check the
+    // actual coarse-grid triangle that contains this position.
+    if(demData && demHeight(x,z)===null)return false;
+    const ix=Math.floor(x/spacing),iz=Math.floor(z/spacing);
+    if(!occupied.has(key(ix,iz)))return false;
+    return true;
+  }
+  function localSlope(x,z){
+    const r=5;
+    return Math.hypot((height(x+r,z)-height(x-r,z))/(2*r),
+                      (height(x,z+r)-height(x,z-r))/(2*r));
+  }
+  // Refine whole coarse cells, so the two grids cover exactly the same footprint.
+  const fineStep=2, fineRadius=34, fineCells=new Set(), refined=new Set();
+  const ratio=spacing/fineStep;
+  for(const p of samples){
+    const ix=Math.floor(p.x/spacing),iz=Math.floor(p.z/spacing);
+    const n=Math.ceil(fineRadius/spacing)+1;
+    for(let dx=-n;dx<=n;dx++)for(let dz=-n;dz<=n;dz++){
+      const x=ix+dx,z=iz+dz;
+      const dist=Math.hypot(Math.max(x*spacing-p.x,0,p.x-(x+1)*spacing),Math.max(z*spacing-p.z,0,p.z-(z+1)*spacing));
+      if(dist<=fineRadius && occupied.has(key(x,z)))refined.add(key(x,z));
+    }
+  }
+  for(const entry of refined){
+    const [ix,iz]=entry.split(',').map(Number);
+    for(let dx=0;dx<ratio;dx++)for(let dz=0;dz<ratio;dz++)fineCells.add(key(ix*ratio+dx,iz*ratio+dz));
+  }
+  function fineHeight(x,z){
+    // Match the coarse triangle edge exactly at resolution transitions.
+    const gx=x/spacing,gz=z/spacing,ix=Math.floor(gx),iz=Math.floor(gz);
+    const xs=Number.isInteger(gx)?[ix-1,ix]:[ix];
+    const zs=Number.isInteger(gz)?[iz-1,iz]:[iz];
+    if(xs.some(a=>zs.some(b=>!refined.has(key(a,b)))))return surface(x,z);
+    const near=index.nearest(x,z),y=height(x,z);
+    return near.dist<7.5?Math.min(y,near.height-.24):y;
+  }
+  // Divide into 16x16-cell meshes for frustum culling and modest buffer sizes.
+  const tiles=new Map(),tileSize=16;
+  for(const entry of occupied){
+    if(refined.has(entry))continue;
+    const [ix,iz]=entry.split(',').map(Number),tx=Math.floor(ix/tileSize),tz=Math.floor(iz/tileSize),tk=key(tx,tz);
+    if(!tiles.has(tk))tiles.set(tk,[]);tiles.get(tk).push([ix,iz]);
+  }
+  for(const cells of tiles.values()){
+    const pos=[],colors=[],uv=[],indices=[];
+    for(const [ix,iz] of cells){
+      const x=ix*spacing,z=iz*spacing,corner=[[x,z],[x+spacing,z],[x,z+spacing],[x+spacing,z+spacing]];
+      const start=pos.length/3;
+      for(const [cx,cz] of corner){
+        const y=height(cx,cz);pos.push(cx,y,cz);uv.push(cx/5,cz/5);
+        const col=terrainColour(cx,cz,y);
+        col.multiplyScalar(.96+.06*(.5+.5*Math.sin(cx*.031+cz*.047)));
+        colors.push(col.r,col.g,col.b);
+      }
+      indices.push(start,start+2,start+3,start,start+3,start+1);
+    }
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geo.setIndex(indices);geo.computeVertexNormals();world.add(new THREE.Mesh(geo,grassMat));
+  }
+  const fineTiles=new Map(),fineTileSize=48;
+  for(const entry of fineCells){
+    const [ix,iz]=entry.split(',').map(Number);
+    const tk=key(Math.floor(ix/fineTileSize),Math.floor(iz/fineTileSize));
+    if(!fineTiles.has(tk))fineTiles.set(tk,[]);
+    fineTiles.get(tk).push([ix,iz]);
+  }
+  for(const cells of fineTiles.values()){
+    const pos=[],uv=[],colors=[],indices=[];
+    for(const [ix,iz] of cells){
+      const x=ix*fineStep,z=iz*fineStep;
+      const corners=[[x,z],[x+fineStep,z],[x,z+fineStep],[x+fineStep,z+fineStep]];
+      const start=pos.length/3;
+      for(const [cx,cz] of corners){
+        const safeY=fineHeight(cx,cz);
+        pos.push(cx,safeY,cz);uv.push(cx/5,cz/5);
+        const col=terrainColour(cx,cz,safeY);
+        colors.push(col.r,col.g,col.b);
+      }
+      const a={x,z},b={x:x+fineStep,z},c={x,z:z+fineStep},d={x:x+fineStep,z:z+fineStep};
+      for(const tri of [[a,c,d],[a,d,b]]){
+        // Keep the fine mesh continuous beneath the asphalt. Its road-side
+        // vertices are depressed below the road, avoiding the sky-blue holes
+        // caused by deleting complete grid triangles.
+
+        const ids=tri.map(v=>v===a?0:v===b?1:v===c?2:3);
+        indices.push(start+ids[0],start+ids[1],start+ids[2]);
+      }
+    }
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geo.setIndex(indices);geo.computeVertexNormals();
+    world.add(new THREE.Mesh(geo,grassMat));
+  }
+  // Road shoulders bridge the sub-metre space between the asphalt and the
+  // fine terrain grid. They use exactly the same height function as the DEM.
+  // The asphalt is 0.07 m above the GPX centreline.
+  const shoulderMaterial=grassMat;
+  for(const side of [-1,1]){
+    const strips=[];
+    for(let i=0;i<samples.length-1;i++){
+      const strip=[];
+      for(const p of [samples[i],samples[i+1]]){
+        const inner=3.08,outer=8;
+        const ix=p.x+side*p.nx*inner,iz=p.z+side*p.nz*inner;
+        const ox=p.x+side*p.nx*outer,oz=p.z+side*p.nz*outer;
+        // The outer edge follows the same interpolated DEM used for the fine mesh.
+        strip.push({x:ix,y:p.y-0.12,z:iz},{x:ox,y:Math.min(height(ox,oz),p.y+1.0),z:oz});
+      }
+      // Reject shoulders that run into a different section of a hairpin.
+      const mid=strip[1];
+      if(index.nearest(mid.x,mid.z).dist<3.5)continue;
+      strips.push(strip);
+    }
+    const positions=[],uv=[],colors=[],indices=[];
+    for(const strip of strips){
+      const start=positions.length/3;
+      for(const p of strip){
+        positions.push(p.x,p.y,p.z);uv.push(p.x/5,p.z/5);
+        const c=terrainColour(p.x,p.z,p.y);colors.push(c.r,c.g,c.b);
+      }
+      // Winding is immaterial: the material is double-sided.
+      indices.push(start,start+1,start+2,start+1,start+3,start+2);
+    }
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    geo.setIndex(indices);geo.computeVertexNormals();
+    world.add(new THREE.Mesh(geo,shoulderMaterial));
+  }
+  // Vegetation needs the actual high-resolution surface near the road.
+  // In the fine-grid area, interpolate the same triangle diagonal as the mesh.
+  function renderedSurface(x,z){
+    if(!refined.has(key(Math.floor(x/spacing),Math.floor(z/spacing))))return surface(x,z);
+    const ix=Math.floor(x/fineStep),iz=Math.floor(z/fineStep);
+    const fx=x/fineStep-ix,fz=z/fineStep-iz;
+    function corner(dx,dz){
+      const cx=(ix+dx)*fineStep,cz=(iz+dz)*fineStep;
+      return fineHeight(cx,cz);
+    }
+    const a=corner(0,0),b=corner(1,0),c=corner(0,1),d=corner(1,1);
+    return fx>=fz?a+(b-a)*fx+(d-b)*fz:a+(d-c)*fx+(c-a)*fz;
+  }
+  return {
+    height:renderedSurface,
+    valid:validTerrain,
+    slope:localSlope
+  };
+}
+let forestMeshes=[],rebuildForest=null;
+let loading=false;
+async function loadingStage(message){
+  $('loadingStage').textContent=message;
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+}
+async function withLoading(message,task){
+  if(loading)return;
+  loading=true;$('loadingOverlay').hidden=false;
+  $('panel').inert=true;
+  try{await loadingStage(message);await task();}
+  finally{loading=false;$('loadingOverlay').hidden=true;$('panel').inert=false;}
+}
+async function build(){
+  await loadingStage('Preparing route geometry…');
+  disposeWorld();total=route.at(-1).d;progress=0;physicsSpeed=0;lastGradeSent=null;$('startPosition').value=0;updateStartLabel();drawProfile();
+  const step=2,count=Math.ceil(total/step),samples=[];
+  for(let i=0;i<=count;i++){
+    const d=total*i/count,p=visualSample(d),t=roadNormal(d),nx=t.x,nz=t.z;
+    samples.push({...p,d,nx,nz});
+  }
+  const index=roadIndex(samples);
+  demOffset=0;
+  if(demData){
+    const differences=[];
+    for(let i=0;i<samples.length;i+=Math.max(1,Math.floor(samples.length/150))){
+      const p=samples[i],gx=(p.x-demData.x0)/demData.spacing,gz=(p.z-demData.z0)/demData.spacing;
+      const ix=Math.floor(gx),iz=Math.floor(gz);
+      if(ix<0||iz<0||ix>=demData.nx-1||iz>=demData.nz-1)continue;
+      const fx=gx-ix,fz=gz-iz,k=iz*demData.nx+ix,h=demData.heights,n=demData.nx;
+      const v=(h[k]*(1-fx)+h[k+1]*fx)*(1-fz)+(h[k+n]*(1-fx)+h[k+n+1]*fx)*fz;
+      differences.push(v-(route[0].ele+p.y));
+    }
+    differences.sort((a,b)=>a-b);
+    if(differences.length)demOffset=differences[Math.floor(differences.length/2)];
+  }
+  const road=[],edgeL=[],edgeR=[];
+  const roadCount=Math.ceil(total/1);
+  for(let i=0;i<=roadCount;i++){
+    const d=total*i/roadCount,normal=roadNormal(d),p={...visualSample(d),d,nx:normal.x,nz:normal.z};
+    const pt=(offset,h=0)=>({x:p.x+p.nx*offset,y:p.y+h,z:p.z+p.nz*offset,v:p.d/12});
+    road.push(pt(-3.1,.07),pt(3.1,.07));
+    edgeL.push(pt(-2.85,.085),pt(-2.72,.085));
+    edgeR.push(pt(2.72,.085),pt(2.85,.085));
+  }
+  // Terrain and vegetation share precisely the same world-space heightfield.
+  await loadingStage('Generating terrain…');
+  const terrainInfo=makeTerrain(index,samples,route[0].ele);
+  const terrainSurface=terrainInfo.height;
+  await loadingStage('Building road and grass…');
+  meshFromStrips([road],roadMat);meshFromStrips([edgeL,edgeR],lineMat);
+  buildRoadsideGrass(samples,index,(x,z)=>terrainSurface(x,z));
+  // Sparse, deterministic roadside buildings; independent of forest density.
+  await loadingStage('Adding buildings…');
+  const buildings=[];
+  let houseSeed=8123;
+  const hr=()=>{houseSeed=(1664525*houseSeed+1013904223)>>>0;return houseSeed/4294967296;};
+  const boxGeo=new THREE.BoxGeometry(1,1,1);
+  const roofGeo=new THREE.BufferGeometry();
+  // Unit gable prism, ridge along Z, base at y=0.
+  const rv=[-.5,0,-.5,.5,0,-.5,0,1,-.5,-.5,0,.5,.5,0,.5,0,1,.5];
+  roofGeo.setAttribute('position',new THREE.Float32BufferAttribute(rv,3));
+  roofGeo.setIndex([0,2,1,3,4,5,0,3,5,0,5,2,1,2,5,1,5,4,0,1,4,0,4,3]);
+  roofGeo.computeVertexNormals();
+  const mats={};
+  const mat=c=>mats[c]??(mats[c]=new THREE.MeshStandardMaterial({color:c,roughness:1,flatShading:true}));
+  const parts=[];
+  function part(group,geo,c,x,y,z,w,h,l){
+    const m=new THREE.Mesh(geo,mat(c));m.position.set(x,y,z);m.scale.set(w,h,l);group.add(m);parts.push(m);
+  }
+  for(let d=50;d<total-30;d+=100+hr()*120){
+    const siteRoll=hr();
+    for(let attempt=0;attempt<12;attempt++){
+    const p=visualSample(d),t=visualTangent(d),side=attempt%2===0?1:-1,off=side*(13+hr()*27);
+    const x=p.x-t.z*off,z=p.z+t.x*off;
+    if(!terrainInfo.valid(x,z))continue;
+    const ground=terrainSurface(x,z),alt=route[0].ele+ground;
+    if(!Number.isFinite(ground))continue;
+    // Reduce chalet frequency progressively above 1500 m.
+    // Apply the same site roll to every retry, including invalid first candidates.
+    const chance=alt>2200?.015:alt>1700?.16:alt>1500?.38:alt>=500?.65:.85;
+    if(siteRoll>chance)continue;
+    if(alt>2400)continue;
+    const w=6+hr()*4,l=7+hr()*5,r=Math.hypot(w+2,l+2)/2;
+    if(index.nearest(x,z).dist<r+5||buildings.some(b=>Math.hypot(x-b.x,z-b.z)<r+b.r+6))continue;
+    const heights=[];
+    for(const dx of [-w/2,0,w/2])for(const dz of [-l/2,0,l/2]){
+      heights.push(terrainInfo.valid(x+dx,z+dz)?terrainSurface(x+dx,z+dz):NaN);
+    }
+    if(heights.some(h=>!Number.isFinite(h))||Math.max(...heights)-Math.min(...heights)>6)continue;
+    const base=Math.max(...heights),bottom=Math.min(...heights)-.2;
+    const chalet=alt>=500,wall=chalet?0xaaa397:[0xe2d5bd,0xd5bda3,0xe6e1d5][Math.floor(hr()*3)];
+    const g=new THREE.Group();g.position.set(x,base,z);g.rotation.y=Math.atan2(t.x,t.z)+(hr()-.5)*.5;
+    const h=chalet?5:5.5,roofH=chalet?2.7:2.1;
+    part(g,boxGeo,wall,0,(bottom-base)/2,0,w,base-bottom,l);
+    part(g,boxGeo,wall,0,h/4,0,w,h/2,l);
+    part(g,boxGeo,chalet?0x69472e:wall,0,h*3/4,0,w,h/2,l);
+    part(g,roofGeo,chalet?0x51463c:0x99583e,0,h,0,w+1.5,roofH,l+1.5);
+    for(const side of [-1,1])for(const floor of [1.5,3.8])for(const pos of [-.27,.27]){
+      part(g,boxGeo,0x394c54,pos*w,floor,side*(l/2+.035),1.05,1.15,.08);
+      part(g,boxGeo,0x394c54,side*(w/2+.035),floor,pos*l,.08,1.15,1.05);
+    }
+    part(g,boxGeo,0x594638,0,1.05,l/2+.06,1.1,2.1,.12);
+    if(chalet)part(g,boxGeo,0x765033,0,2.65,l/2+.55,w*.8,.2,1.2);
+    part(g,boxGeo,0x8c8175,w*.23,h+roofH*.65,-l*.2,.65,1.8,.65);
+    world.add(g);buildings.push({x,z,r});
+    break;
+    }
+  }
+  $('buildingCount').textContent=`Buildings: ${buildings.length}`;
+  console.info(`Wattzap: placed ${buildings.length} buildings`);
+  // Keep building groups intact; shared geometries and materials.
+  if(!parts.length){boxGeo.dispose();roofGeo.dispose();}
+  forestMeshes=[];
+  rebuildForest=()=>{
+    for(const mesh of forestMeshes){world.remove(mesh);mesh.dispose();mesh.geometry.dispose();}
+    for(const material of new Set(forestMeshes.map(mesh=>mesh.material)))material.dispose();
+    forestMeshes=[];
+  // Alpine conifers: a trunk and three overlapping tapered foliage tiers.
+  // All four parts are instanced, so even dense forests need only four draw calls.
+  if(Number($('treeDensity').value)===0){$('treeCountLabel').textContent='0 trees';return;}
+  const trunkGeo=new THREE.CylinderGeometry(.16,.28,3.5,6);
+  const foliageGeos=[
+    new THREE.ConeGeometry(2.15,3.7,8),
+    new THREE.ConeGeometry(1.68,3.4,8),
+    new THREE.ConeGeometry(1.18,3.0,8)
+  ];
+  const trunkMat=new THREE.MeshStandardMaterial({color:0x654830,roughness:1});
+  const leafMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,flatShading:true});
+  const treeCount=Number($('treeDensity').value);
+  const maxAttempts=Math.min(treeCount*12,Math.ceil(total*12));
+  const trunks=new THREE.InstancedMesh(trunkGeo,trunkMat,treeCount);
+  const crowns=foliageGeos.map(geo=>new THREE.InstancedMesh(geo,leafMat,treeCount));
+  const dummy=new THREE.Object3D();let seed=177,placed=0;
+  const rand=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296};
+  for(let i=0;i<maxAttempts && placed<treeCount;i++){
+    const d=rand()*total,p=sample(d),t=tangent(d),side=rand()<.5?-1:1;
+    const off=side*(18+rand()*230),nx=-t.z,nz=t.x;
+    const x=p.x+nx*off,z=p.z+nz*off;
+    if(buildings.some(b=>Math.hypot(x-b.x,z-b.z)<b.r+5))continue;
+    // Check actual rendered ground and avoid road cuttings and rock faces.
+    if(index.nearest(x,z).dist<40 || !terrainInfo.valid(x,z) ||
+       terrainInfo.slope(x,z)>0.58)continue;
+    const ground=terrainSurface(x,z),altitude=route[0].ele+ground;
+    // Dense below 1800m; thinning rapidly towards the alpine treeline.
+    const forestChance=1-THREE.MathUtils.smoothstep(altitude,1800,2150)*0.985;
+    if(altitude>=2150 || rand()>forestChance)continue;
+    if(!Number.isFinite(ground) ||
+       Math.max(...[[4,0],[-4,0],[0,4],[0,-4]].map(([dx,dz])=>
+         Math.abs(terrainSurface(x+dx,z+dz)-ground)))>2.5)continue;
+    const h=(4.5+rand()*6.5)*(altitude>1900?0.82:1);
+    const width=(0.75+rand()*0.5);
+    const scale=h/10;
+    const baseColour=new THREE.Color(altitude<1400?0x2c6036:0x315a38);
+    baseColour.multiplyScalar(0.77+rand()*0.34);
+    const yaw=rand()*Math.PI*2;
+    dummy.rotation.set(0,yaw,0);
+    dummy.scale.set(scale*width,scale,scale*width);
+    dummy.position.set(x,ground+1.75*scale,z);
+    dummy.updateMatrix();trunks.setMatrixAt(placed,dummy.matrix);
+    // Lower, middle and upper boughs, with overlap to hide the cone seams.
+    const tiers=[
+      {y:3.6, tint:0.90},
+      {y:5.9, tint:1.00},
+      {y:8.0, tint:1.10}
+    ];
+    for(let j=0;j<3;j++){
+      dummy.position.set(x,ground+tiers[j].y*scale,z);
+      dummy.rotation.y=yaw+j*0.25;
+      dummy.updateMatrix();
+      crowns[j].setMatrixAt(placed,dummy.matrix);
+      crowns[j].setColorAt(placed,baseColour.clone().multiplyScalar(tiers[j].tint));
+    }
+    placed++;
+  }
+  trunks.count=placed;trunks.instanceMatrix.needsUpdate=true;
+  for(const crown of crowns){
+    crown.count=placed;crown.instanceMatrix.needsUpdate=true;
+    if(crown.instanceColor)crown.instanceColor.needsUpdate=true;
+  }
+  forestMeshes=[trunks,...crowns];
+  world.add(...forestMeshes);
+  $('treeCountLabel').textContent=`${placed.toLocaleString()} trees`;
+  };
+  await loadingStage('Planting trees…');
+  rebuildForest();
+  await loadingStage('Adding rocks and finishing landscape…');
+  const dummy=new THREE.Object3D();let seed=971;
+  const rand=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296};
+  // Sparse stones above the tree line; instanced for low rendering overhead.
+  const rockGeo=new THREE.DodecahedronGeometry(1,0);
+  const rockMat=new THREE.MeshStandardMaterial({color:0x999b90,roughness:1});
+  const rockLimit=Math.min(1400,Math.floor(total/35));
+  const rocks=new THREE.InstancedMesh(rockGeo,rockMat,rockLimit);
+  let rockPlaced=0;
+  for(let i=0;i<rockLimit;i++){
+    const d=rand()*total,p=sample(d);
+    if(rand()>THREE.MathUtils.smoothstep(p.ele,1400,2200)*0.65)continue;
+    const t=tangent(d),side=rand()<.5?-1:1,off=side*(15+rand()*160);
+    const x=p.x-t.z*off,z=p.z+t.x*off;
+    if(index.nearest(x,z).dist<35 || !terrainInfo.valid(x,z) || buildings.some(b=>Math.hypot(x-b.x,z-b.z)<b.r+3))continue;
+    const abs=Math.abs(off),ramp=THREE.MathUtils.smoothstep(abs,12,90);
+    const noise=ramp*(Math.sin(d*.003+abs*.025)*Math.min(7,abs*.055)+Math.sin(d*.001+abs*.01)*Math.min(15,abs*.09));
+    const scale=0.6+rand()*2.2;
+    dummy.position.set(x,terrainSurface(x,z)+scale*0.25,z);
+    dummy.rotation.set(rand(),rand()*6.28,rand());
+    dummy.scale.set(scale,scale*0.65,scale*1.2);
+    dummy.updateMatrix();rocks.setMatrixAt(rockPlaced++,dummy.matrix);
+  }
+  rocks.count=rockPlaced;rocks.instanceMatrix.needsUpdate=true;world.add(rocks);
+  const box=new THREE.Box3().setFromPoints(route.map(p=>new THREE.Vector3(p.x,p.y,p.z)));
+  box.getCenter(overviewTarget);
+  const size=box.getSize(new THREE.Vector3());
+  // Fit the full route at the current aspect ratio with a generous margin.
+  const vfov=THREE.MathUtils.degToRad(camera.fov),hfov=2*Math.atan(Math.tan(vfov/2)*camera.aspect);
+  overviewRadius=Math.max(150,1.35*Math.max(size.x/(2*Math.tan(hfov/2)),size.z/(2*Math.tan(vfov/2)),size.y));
+  camera.far=Math.max(12000,overviewRadius*20);camera.updateProjectionMatrix();
+  $('status').textContent=`Loaded ${route.length.toLocaleString()} GPX points, ${(total/1000).toFixed(1)} km. Smoothed road, grid terrain and grounded vegetation, overview orbit.`;
+}
+$('treeDensity').addEventListener('input',()=>{$('densityLabel').textContent=Number($('treeDensity').value).toLocaleString()+' target';});
+$('treeDensity').addEventListener('change',async()=>{if(rebuildForest)try{await withLoading('Planting trees…',()=>rebuildForest());}catch(err){$('status').textContent='Forest error: '+err.message;console.error(err);}});
+$('demFile').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{await withLoading('Reading Copernicus terrain…',async()=>{
+    const d=JSON.parse(await f.text());
+    if(d.format!=='wattzap-dem-v1'||!Array.isArray(d.heights)||d.heights.length!==d.nx*d.nz)throw Error('Invalid Wattzap DEM');
+    if(route.length){
+      const expected=routeOrigin;
+      if(expected&&(Math.abs(expected[0]-d.origin[0])>0.00001||Math.abs(expected[1]-d.origin[1])>0.00001))throw Error('DEM belongs to a different GPX route');
+    }
+    demData=d;if(route.length)await build();
+    $('status').textContent='Copernicus terrain loaded ('+d.nx+' × '+d.nz+').';
+  });}catch(err){$('status').textContent='DEM error: '+err.message;console.error(err)}
+});
+$('file').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{await withLoading('Loading GPX route…',async()=>{route=parseGPX(await f.text());total=route.at(-1).d;await loadingStage('Smoothing route elevations…');prepareElevationProfile();routeFileName=f.name.replace(/\.gpx$/i,'')||'ride';resetRideRecording();if(demData&&(Math.abs(routeOrigin[0]-demData.origin[0])>0.00001||Math.abs(routeOrigin[1]-demData.origin[1])>0.00001)){demData=null;$('demFile').value='';}await build();});}catch(err){$('status').textContent='Error: '+err.message;console.error(err)}});
+function updateStartLabel(){const km=total*Number($('startPosition').value)/1000/1000;$('startLabel').textContent=km.toFixed(2)+' km'}
+function setPosition(distance){resetRideRecording();progress=Math.max(0,Math.min(total,distance));physicsSpeed=0;lastGradeSent=null;updateOdometer(0);drawProfile()}
+$('startPosition').addEventListener('input',()=>{updateStartLabel();if(route.length)setPosition(total*Number($('startPosition').value)/1000)});
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause'};
+$('restart').onclick=()=>{setPosition(0);$('startPosition').value=0;updateStartLabel()};
+function updateOdometer(speed,grade=0,live=false){const hr=Number(telemetry?.heartRate);$('hudHeartRate').textContent=live&&Number.isFinite(hr)&&hr>0?Math.round(hr):'—';const gear=Number(telemetry?.gear),gearCount=Number(telemetry?.gearCount),hasGear=live&&Number.isInteger(gear)&&gear>0;$('hudGear').textContent=hasGear?gear:'—';$('hudGearCount').textContent=hasGear&&Number.isInteger(gearCount)&&gearCount>=gear?'/ '+gearCount:'';$('hudElevation').textContent=route.length?sample(progress).ele.toFixed(0):'—';$('hudGradient').textContent=route.length?grade.toFixed(1):'—';$('hudPower').textContent=live&&Number.isFinite(Number(telemetry?.power))?Math.round(Number(telemetry.power)):'—';$('hudCadence').textContent=live&&Number.isFinite(Number(telemetry?.cadence))?Math.round(Number(telemetry.cadence)):'—';$('odoValue').textContent=(progress/1000).toFixed(2);$('routeLength').textContent=total?(total/1000).toFixed(2):'—';$('currentSpeed').textContent=(speed*3.6).toFixed(1)}
+
+// Export a ridden track, not the entire planned route. A sample is recorded
+// once per second while live telemetry is available and the ride is running.
+function resetRideRecording(){
+  ridePoints=[];rideStartTime=null;lastRideRecordAt=-Infinity;
+  $('exportRide').disabled=true;
+}
+function recordRide(now,speed,grade,live){
+  if(!live||paused||!route.length||now-lastRideRecordAt<1000)return;
+  const p=sample(progress);
+  const [lat0,lon0]=routeOrigin;
+  const lat=lat0-p.z/6371000*180/Math.PI;
+  const lon=lon0+p.x/(6371000*Math.cos(lat0*Math.PI/180))*180/Math.PI;
+  const numeric=k=>{const v=telemetry?.[k];return v===null||v===undefined||v===''?null:(Number.isFinite(Number(v))?Number(v):null)};
+  const time=new Date().toISOString();
+  ridePoints.push({lat,lon,ele:p.ele,time,power:numeric('power'),
+    cadence:numeric('cadence'),heartRate:numeric('heartRate'),
+    speed:Math.max(0,speed),grade});
+  lastRideRecordAt=now;
+  $('exportRide').disabled=false;
+}
+function xmlEscape(value){
+  return String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&apos;');
+}
+function exportRideGPX(){
+  if(!ridePoints.length)return;
+  const name=routeFileName+'-ride';
+  const points=ridePoints.map(p=>{
+    const extensions=[
+      `<wattzap:speed>${p.speed.toFixed(3)}</wattzap:speed>`,
+      `<wattzap:gradient>${p.grade.toFixed(2)}</wattzap:gradient>`
+    ];
+    if(p.power!==null)extensions.push(`<power>${Math.round(p.power)}</power>`);
+    const tpx=[];
+    if(p.heartRate!==null)tpx.push(`<gpxtpx:hr>${Math.round(p.heartRate)}</gpxtpx:hr>`);
+    if(p.cadence!==null)tpx.push(`<gpxtpx:cad>${Math.round(p.cadence)}</gpxtpx:cad>`);
+    if(tpx.length)extensions.push(`<gpxtpx:TrackPointExtension>${tpx.join('')}</gpxtpx:TrackPointExtension>`);
+    return `<trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}"><ele>${p.ele.toFixed(2)}</ele><time>${p.time}</time><extensions>${extensions.join('')}</extensions></trkpt>`;
+  }).join('\n');
+  const xml=`<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Wattzap 3D" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" xmlns:wattzap="https://wattzap.org/xmlschemas/ride/v1"><metadata><name>${xmlEscape(name)}</name></metadata><trk><name>${xmlEscape(name)}</name><trkseg>\n${points}\n</trkseg></trk></gpx>`;
+  const url=URL.createObjectURL(new Blob([xml],{type:'application/gpx+xml'}));
+  const a=document.createElement('a');a.href=url;a.download=name+'.gpx';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+$('exportRide').addEventListener('click',exportRideGPX);
+
+let lastProfileDraw=0;
+function drawProfile(){
+ const canvas=$('profile'),rect=canvas.getBoundingClientRect(),w=Math.max(1,rect.width),h=Math.max(1,rect.height),dpr=Math.min(devicePixelRatio||1,2);
+ canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);
+ if(route.length<2)return;
+ const left=3,right=w-3,top=7,bottom=h-9;
+ let min=Infinity,max=-Infinity;for(const ele of (elevationProfile?.values??route.map(p=>p.ele))){min=Math.min(min,ele);max=Math.max(max,ele)}
+ const range=Math.max(10,max-min),y=e=>bottom-(e-min)/range*(bottom-top);
+ ctx.beginPath();for(let i=0;i<=Math.min(1000,Math.max(200,Math.floor(w)));i++){
+   const d=total*i/Math.min(1000,Math.max(200,Math.floor(w))),p=sample(d),x=left+(right-left)*d/total;
+   if(i===0)ctx.moveTo(x,y(p.ele));else ctx.lineTo(x,y(p.ele));
+ }
+ ctx.lineTo(right,bottom);ctx.lineTo(left,bottom);ctx.closePath();ctx.fillStyle='rgba(111,190,135,.26)';ctx.fill();
+ ctx.beginPath();for(let i=0,n=Math.min(1000,Math.max(200,Math.floor(w)));i<=n;i++){
+   const d=total*i/n,p=sample(d),x=left+(right-left)*d/total;if(i===0)ctx.moveTo(x,y(p.ele));else ctx.lineTo(x,y(p.ele));
+ }ctx.strokeStyle='#8dddb0';ctx.lineWidth=1.8;ctx.stroke();
+ const p=sample(progress),x=left+(right-left)*progress/total;ctx.beginPath();ctx.moveTo(x,top-3);ctx.lineTo(x,bottom+3);ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();
+ ctx.beginPath();ctx.arc(x,y(p.ele),3.5,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();
+ $('profileInfo').textContent=`${Math.round(min)}–${Math.round(max)} m elevation · ${(total/1000).toFixed(2)} km route · ${(100*progress/total).toFixed(1)}% completed`;
+}
+
+// Central gradient estimate over 60 m. The distance window suppresses short
+// residual gradient variations in the processed elevation profile.
+function smoothedGradient(d){
+  const halfWindow=30;
+  const start=Math.max(0,d-halfWindow),end=Math.min(total,d+halfWindow);
+  if(end-start<0.01)return 0;
+  return 100*(sample(end).y-sample(start).y)/(end-start);
+}
+let prev=performance.now();function frame(now){requestAnimationFrame(frame);const dt=Math.min(.1,(now-prev)/1000);prev=now;if(loading)return;if(route.length){const gradeActual=smoothedGradient(progress);
+  const gradePhysics=Math.max(-15,Math.min(15,gradeActual)); // Cap climbs and descents; bridge handles trainer difficulty scaling.
+  const live=telemetry&&now-lastTelemetryAt<3000;
+  const speed=live?(paused?physicsSpeed:updateSpeed(telemetry.power??0,gradePhysics,dt)):0;
+  if(live)sendGradient(gradePhysics,now);
+  if(!paused)progress=Math.min(total,progress+speed*dt);updateOdometer(speed,gradeActual,live);recordRide(now,speed,gradeActual,live);if(now-lastProfileDraw>150){drawProfile();lastProfileDraw=now}updateRoadsideGrass();const p=visualSample(progress),dir=visualTangent(progress),pos=new THREE.Vector3(p.x,p.y,p.z),mode=$('cameraMode').value;updateCyclist(pos,dir,speed,live?Number(telemetry.cadence)||0:0,paused?0:dt,mode==='chase');if(mode==='overview'){
+    scene.fog=null;
+    const radius=overviewRadius*overviewZoom;
+    const target=new THREE.Vector3(overviewTarget.x+radius*Math.cos(overviewElevation)*Math.sin(overviewAzimuth),overviewTarget.y+radius*Math.sin(overviewElevation),overviewTarget.z+radius*Math.cos(overviewElevation)*Math.cos(overviewAzimuth));
+    camera.position.lerp(target,.15);camera.lookAt(overviewTarget);
+  }else{scene.fog=rideFog;const back=mode==='chase'?5.5:0,up=mode==='chase'?3.1:1.7;const target=pos.clone().addScaledVector(dir,-back);target.y+=up;camera.position.lerp(target,.22);const look=pos.clone().addScaledVector(dir,mode==='chase'?5:35);look.y+=mode==='chase'?1.2:1.7;camera.lookAt(look)} }else{cyclist.visible=false;camera.position.set(0,50,100);camera.lookAt(0,0,0)}renderer.render(scene,camera)}requestAnimationFrame(frame);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);drawProfile()});
+</script></body></html>

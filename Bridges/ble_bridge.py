@@ -1,8 +1,20 @@
 #!/usr/bin/env python3
-import argparse, asyncio, json, socket, struct, sys, threading, time
+"""
+Wattzap Hardware Bridge
+
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+Licensed under the PolyForm Noncommercial License 1.0.0.
+Commercial use requires separate written permission
+from the copyright holder.
+
+https://polyformproject.org/licenses/noncommercial/1.0.0/
+"""
+import argparse, asyncio, json, logging, socket, struct, sys, threading, time
 from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
+from web_server import WebServer
 
 try:
     from bleak import BleakClient, BleakScanner
@@ -16,6 +28,11 @@ except ImportError:
     InputDevice=None
     list_devices=None
     ecodes=None
+
+if getattr(sys, "frozen", False):
+    APP_DIR = Path(sys.executable).resolve().parent
+else:
+    APP_DIR = Path(__file__).resolve().parent
 
 HOST="127.0.0.1"; PORT=28773
 CONFIG=Path.home()/".wattzap-ble-bridge.json"
@@ -67,9 +84,93 @@ GRADIENT_RESISTANCE_PER_PERCENT=0.02
 DEFAULT_GRADIENT_SCALE=1.0
 CALIBRATION_WARNING_DAYS=30
 
-# BlueZ may reject overlapping Device1.Connect calls with
-# org.bluez.Error.InProgress. Serialise only connection setup.
-BLE_CONNECT_LOCK=None
+# Shared discovery reduces the number of Windows BLE scans when multiple
+# sensors are configured. Connection setup remains serialised for BlueZ.
+BLE_MANAGER=None
+SCAN_SECONDS=10.0
+SCAN_CACHE_SECONDS=30.0
+SCAN_FAILURE_COOLDOWN=8.0
+CONNECT_TIMEOUT=30.0
+RETRY_DELAYS=(5, 10, 20, 30)
+
+
+class BLEConnectionManager:
+    def __init__(self):
+        self.scan_lock=asyncio.Lock()
+        self.connect_lock=asyncio.Lock()
+        self.devices={}
+        self.scanned_at=0.0
+        self.next_scan_at=0.0
+
+    async def discover(self, force=False):
+        async with self.scan_lock:
+            now=time.monotonic()
+            if not force and self.devices and now-self.scanned_at<SCAN_CACHE_SECONDS:
+                return self.devices
+            if now<self.next_scan_at:
+                delay=self.next_scan_at-now
+                print(f"[BLE] Scan cooldown {delay:.1f}s", flush=True)
+                await asyncio.sleep(delay)
+            print(f"[BLE] Shared discovery ({SCAN_SECONDS:g}s)...", flush=True)
+            try:
+                devices=await BleakScanner.discover(timeout=SCAN_SECONDS)
+            except Exception:
+                self.next_scan_at=time.monotonic()+SCAN_FAILURE_COOLDOWN
+                raise
+            self.devices={d.address.upper():d for d in devices}
+            self.scanned_at=time.monotonic()
+            # After an unsuccessful lookup, don't continuously restart scanning.
+            self.next_scan_at=self.scanned_at+SCAN_FAILURE_COOLDOWN
+            print(f"[BLE] Discovery found {len(devices)} devices", flush=True)
+            return self.devices
+
+    async def get_device(self, addr):
+        key=addr.upper()
+        devices=await self.discover()
+        device=devices.get(key)
+        if device is None:
+            # A device may have been asleep during the shared scan. Request a
+            # fresh scan next time, subject to the global cooldown.
+            self.scanned_at=0.0
+            raise RuntimeError(f"BLE device {addr} not found during discovery")
+        return device
+
+    def invalidate(self, addr):
+        self.devices.pop(addr.upper(),None)
+        # Force a fresh scan on the next retry, but respect scan cooldown.
+        self.scanned_at=0.0
+
+
+async def connect_ble(addr, on_disconnect=None):
+    global BLE_MANAGER
+    if BLE_MANAGER is None:
+        BLE_MANAGER=BLEConnectionManager()
+
+    manager=BLE_MANAGER
+    device=await manager.get_device(addr)
+    print(f"[BLE] Found {device.name or 'Unknown'} ({addr})", flush=True)
+    async with manager.connect_lock:
+        print(f"[BLE] Connecting {addr}...", flush=True)
+        client=BleakClient(device, timeout=20.0,
+                           disconnected_callback=on_disconnect)
+        try:
+            await asyncio.wait_for(client.connect(),timeout=CONNECT_TIMEOUT)
+        except BaseException as e:
+            manager.invalidate(addr)
+            print(f"[BLE] Connection failed {addr}: {type(e).__name__}: {e}",
+                  flush=True)
+            # Do not let a stuck WinRT cleanup block every other BLE device.
+            try:
+                await asyncio.wait_for(client.disconnect(),timeout=3.0)
+            except Exception as cleanup_error:
+                print(f"[BLE] Disconnect cleanup: {cleanup_error!r}",flush=True)
+            raise
+        print(f"[BLE] Connected {addr}",flush=True)
+        return client
+
+
+def reconnect_delay(failures):
+    return RETRY_DELAYS[min(failures-1,len(RETRY_DELAYS)-1)]
 
 
 # Fitness Machine Feature characteristic: Target Setting Features bits.
@@ -122,36 +223,6 @@ def print_ftms_features(data):
     print("  spin-down control  (0x13): "
           + ("yes" if target_features & (1<<15) else "no"))
     return machine_features,target_features
-
-async def connect_ble(addr):
-    """
-    Resolve the configured BLE address explicitly before connecting.
-
-    On Linux/BlueZ, constructing BleakClient directly from a string address can
-    trigger an implicit discovery.  That can intermittently fail with
-    "Device with address ... was not found", especially when several BLE
-    devices are being managed at the same time.
-
-    Serialising discovery + connection also avoids overlapping BlueZ
-    Device1.Connect operations.
-    """
-    global BLE_CONNECT_LOCK
-    if BLE_CONNECT_LOCK is None:
-        BLE_CONNECT_LOCK=asyncio.Lock()
-
-    async with BLE_CONNECT_LOCK:
-        device=await BleakScanner.find_device_by_address(
-            addr,
-            timeout=5.0)
-
-        if device is None:
-            raise RuntimeError(
-                f"BLE device {addr} not found during discovery")
-
-        client=BleakClient(device)
-        await client.connect()
-        return client
-
 
 class WattzAp:
     def __init__(self, host, port):
@@ -211,6 +282,22 @@ class WattzAp:
 
     def close(self):
         self._disconnect()
+
+class BrowserTransport:
+    """Expose the existing synchronous send interface to BLE notification callbacks."""
+    def __init__(self, server):
+        self.server=server
+        self.loop=asyncio.get_running_loop()
+
+    def send(self, data):
+        if not data: return
+        def schedule():
+            asyncio.create_task(self.server.publish(data))
+        self.loop.call_soon_threadsafe(schedule)
+
+    def close(self):
+        pass
+
 
 @dataclass
 class Dev:
@@ -521,14 +608,28 @@ class FTMSController:
         self.client=client
         self.lock=asyncio.Lock()
         self.pending=None
+        # Remember only a target positively acknowledged by the FTMS control
+        # point on THIS connection. A new controller is built after reconnect.
+        self.confirmed_resistance=None
+        self.active_control_mode=None
 
     def _indication(self, _, data):
         b=bytes(data)
         if len(b)<3 or b[0]!=FTMS_RESPONSE_CODE:
             return
         request_opcode=b[1]; result=b[2]; response=bytes(b[3:])
-        if self.pending and not self.pending.done():
-            self.pending.set_result((request_opcode,result,response))
+        # Indications are responses to a particular FTMS opcode. Ignore
+        # unrelated/late indications rather than confirming the wrong command.
+        if self.pending is not None:
+            expected_opcode,future=self.pending
+            if future.done():
+                return
+            if request_opcode==expected_opcode:
+                future.set_result((request_opcode,result,response))
+            else:
+                logging.warning(
+                    "[FTMS] Unexpected control response for opcode 0x%02x "
+                    "(waiting for 0x%02x)", request_opcode, expected_opcode)
 
     async def start(self,start_machine=True):
         await self.client.start_notify(FTMS_CONTROL,self._indication)
@@ -539,10 +640,14 @@ class FTMSController:
     async def command(self, payload, label):
         async with self.lock:
             loop=asyncio.get_running_loop()
-            self.pending=loop.create_future()
+            future=loop.create_future()
+            self.pending=(payload[0],future)
             try:
                 await self.client.write_gatt_char(FTMS_CONTROL,payload,response=True)
-                request,result,response=await asyncio.wait_for(self.pending,3.0)
+                # GATT write completion alone is not FTMS acknowledgement.
+                # Wait for the matching Control Point indication (0x80,
+                # requested opcode, success code 0x01).
+                request,result,response=await asyncio.wait_for(future,3.0)
             finally:
                 self.pending=None
 
@@ -569,24 +674,41 @@ class FTMSController:
             round(crr/0.0001),
             round(cw/0.01))
         await self.command(payload,f"set gradient {gradient:.2f}%")
+        self.active_control_mode="simulation"
+        self.confirmed_resistance=None
         print(f"[FTMS] simulation gradient {gradient:.2f}%")
 
     async def set_resistance(self, resistance):
+        """Send only changed targets, after the trainer ACKs the previous one.
+
+        The FTMS Control Point response acknowledges acceptance, not a
+        readback of the actual physical resistance. A failed/absent response
+        never updates the confirmed target and is propagated for recovery.
+        """
         resistance=max(-32768,min(32767,int(resistance)))
-        payload=struct.pack(
-            "<Bh",
-            FTMS_SET_TARGET_RESISTANCE,
-            resistance)
-        await self.command(
-            payload,
-            f"set resistance {resistance}")
-        print(f"[FTMS] resistance target {resistance}")
+        if (self.active_control_mode=="resistance"
+                and self.confirmed_resistance==resistance):
+            return False
+
+        payload=struct.pack("<Bh",FTMS_SET_TARGET_RESISTANCE,resistance)
+        try:
+            await self.command(payload,f"set resistance {resistance}")
+        except BaseException:
+            # Uncertain command outcome: do not suppress a future attempt.
+            self.confirmed_resistance=None
+            raise
+        self.active_control_mode="resistance"
+        self.confirmed_resistance=resistance
+        print(f"[FTMS] resistance target {resistance} (acknowledged)")
+        return True
 
     async def set_target_power(self, watts):
         # FTMS Set Target Power uses a signed 16-bit value in watts.
         watts=max(-32768,min(32767,int(watts)))
         payload=struct.pack("<Bh",FTMS_SET_TARGET_POWER,watts)
         await self.command(payload,f"set target power {watts} W")
+        self.active_control_mode="erg"
+        self.confirmed_resistance=None
         print(f"[FTMS] ERG target power {watts} W")
 
     async def start_spin_down(self):
@@ -728,12 +850,13 @@ async def apply_controls(
                     gear_resistance_low,
                     gear_resistance_high,
                     gradient_resistance_per_percent)
-                await controller.set_resistance(resistance)
-                print(
-                    f"[GEAR] {gear}/{MAX_VIRTUAL_GEAR} "
-                    f"gradient {value:.2f}% "
-                    f"(scaled {effective_gradient:.2f}%) "
-                    f"-> resistance {resistance}")
+                changed=await controller.set_resistance(resistance)
+                if changed:
+                    print(
+                        f"[GEAR] {gear}/{MAX_VIRTUAL_GEAR} "
+                        f"gradient {value:.2f}% "
+                        f"(scaled {effective_gradient:.2f}%) "
+                        f"-> resistance {resistance}")
             else:
                 # Preserve existing simulation behaviour if virtual gears are
                 # not configured or the trainer did not expose a usable range.
@@ -994,21 +1117,25 @@ async def keep_media_controller(addr,gears,name=None):
 
 
 async def keep_hr(addr,w):
+    failures=0
     while True:
         c=None
         try:
             print("[BLE] HR",addr)
-            c=await connect_ble(addr)
+            def disconnected(_):
+                print(f"[BLE] HR disconnected ({addr})",flush=True)
+            c=await connect_ble(addr,on_disconnect=disconnected)
+            failures=0
             await c.start_notify(
                 HR_CHAR,
                 lambda _,b: w.send({"heartRate":parse_hr(bytes(b))}))
             while c.is_connected:
                 await asyncio.sleep(1)
+            print(f"[BLE] HR connection ended ({addr})",flush=True)
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            print("[BLE] HR error",e)
-            await asyncio.sleep(3)
+            print("[BLE] HR error",repr(e),flush=True)
         finally:
             if c is not None:
                 try:
@@ -1016,25 +1143,35 @@ async def keep_hr(addr,w):
                         await c.disconnect()
                 except Exception:
                     pass
+        failures+=1
+        delay=reconnect_delay(failures)
+        if BLE_MANAGER is not None:
+            BLE_MANAGER.invalidate(addr)
+        print(f"[BLE] HR retry in {delay}s (failure #{failures})",flush=True)
+        await asyncio.sleep(delay)
 
 
 async def keep_csc(addr,w):
     parser=CSC()
+    failures=0
     while True:
         c=None
         try:
             print("[BLE] CSC",addr)
-            c=await connect_ble(addr)
+            def disconnected(_):
+                print(f"[BLE] CSC disconnected ({addr})",flush=True)
+            c=await connect_ble(addr,on_disconnect=disconnected)
+            failures=0
             await c.start_notify(
                 CSC_CHAR,
                 lambda _,b: w.send(parser.parse(bytes(b))))
             while c.is_connected:
                 await asyncio.sleep(1)
+            print(f"[BLE] CSC connection ended ({addr})",flush=True)
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            print("[BLE] CSC error",e)
-            await asyncio.sleep(3)
+            print("[BLE] CSC error",repr(e),flush=True)
         finally:
             if c is not None:
                 try:
@@ -1042,6 +1179,12 @@ async def keep_csc(addr,w):
                         await c.disconnect()
                 except Exception:
                     pass
+        failures+=1
+        delay=reconnect_delay(failures)
+        if BLE_MANAGER is not None:
+            BLE_MANAGER.invalidate(addr)
+        print(f"[BLE] CSC retry in {delay}s (failure #{failures})",flush=True)
+        await asyncio.sleep(delay)
 
 
 async def keep_ftms(
@@ -1055,12 +1198,16 @@ async def keep_ftms(
         gear_resistance_low,
         gear_resistance_high,
         gradient_resistance_per_percent):
+    failures=0
     while True:
         c=None
         control_task=None
         try:
             print("[BLE] FTMS",addr)
-            c=await connect_ble(addr)
+            def disconnected(_):
+                print(f"[BLE] FTMS disconnected ({addr})",flush=True)
+            c=await connect_ble(addr,on_disconnect=disconnected)
+            failures=0
 
             def cb(_,b):
                 x=parse_ftms(bytes(b))
@@ -1118,13 +1265,19 @@ async def keep_ftms(
                     gradient_resistance_per_percent))
 
             while c.is_connected:
+                if control_task.done():
+                    # A lost/rejected FTMS acknowledgement must not silently
+                    # kill control updates while telemetry remains connected.
+                    # Re-raise the task's exception to trigger BLE recovery.
+                    control_task.result()
+                    raise RuntimeError("FTMS control task stopped unexpectedly")
                 await asyncio.sleep(1)
+            print(f"[BLE] FTMS connection ended ({addr})",flush=True)
 
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            print("[BLE] FTMS error",e)
-            await asyncio.sleep(3)
+            print("[BLE] FTMS error",repr(e),flush=True)
         finally:
             if control_task:
                 control_task.cancel()
@@ -1137,10 +1290,17 @@ async def keep_ftms(
                         await c.disconnect()
                 except Exception:
                     pass
+        failures+=1
+        delay=reconnect_delay(failures)
+        if BLE_MANAGER is not None:
+            BLE_MANAGER.invalidate(addr)
+        print(f"[BLE] FTMS retry in {delay}s (failure #{failures})",flush=True)
+        await asyncio.sleep(delay)
 
 
 async def main():
     ap=argparse.ArgumentParser()
+    ap.add_argument("--debug",action="store_true",help="enable verbose Bleak diagnostics")
     ap.add_argument("--scan",action="store_true")
     ap.add_argument("--configure",action="store_true")
     ap.add_argument("--scan-seconds",type=float,default=10)
@@ -1155,6 +1315,9 @@ async def main():
         "--calibrate",action="store_true",
         help="run FTMS spin-down calibration on the configured trainer and exit")
     ap.add_argument("--host",default=HOST); ap.add_argument("--port",type=int,default=PORT)
+    ap.add_argument("--web",action="store_true",help="serve the browser and WebSocket telemetry")
+    ap.add_argument("--web-host",default="127.0.0.1")
+    ap.add_argument("--web-port",type=int,default=28774)
     ap.add_argument(
         "--gradient-scale",
         type=float,
@@ -1204,6 +1367,9 @@ async def main():
         ),
     )
     a=ap.parse_args(); cfg=load(a.config)
+    if a.debug:
+        logging.basicConfig(level=logging.DEBUG,
+                            format="%(asctime)s %(name)s %(levelname)s: %(message)s")
 
     if a.gradient_scale < 0:
         ap.error("--gradient-scale must be >= 0")
@@ -1281,10 +1447,38 @@ async def main():
             f"gear1={a.gear_resistance_min:.3f}, "
             f"gear{MAX_VIRTUAL_GEAR}={a.gear_resistance_max:.3f}, "
             f"gradient={a.gradient_resistance:.3f}/%")
-    w=WattzAp(a.host,a.port); tasks=[]
     control_state=ControlState()
     gears=VirtualGears()
-    tasks.append(asyncio.create_task(receive_controls(w,control_state)))
+    web_server=None
+    if a.web:
+        def on_control(message):
+            if "targetPower" in message:
+                control_state.set_target_power(message["targetPower"])
+            elif "gradient" in message:
+                control_state.set_gradient(message["gradient"])
+        web_server = WebServer(
+            APP_DIR,
+            a.web_host,
+            a.web_port,
+            on_control
+        )
+        await web_server.start()
+        w=BrowserTransport(web_server)
+    else:
+        w=WattzAp(a.host,a.port)
+    # One initial BLE scan for all configured sensors, rather than one per
+    # device. Subsequent reconnection attempts reuse the cache briefly.
+    if any(cfg.get(k) for k in ("trainer","cadence","heartRate")):
+        global BLE_MANAGER
+        if BLE_MANAGER is None:
+            BLE_MANAGER=BLEConnectionManager()
+        try:
+            await BLE_MANAGER.discover(force=True)
+        except Exception as e:
+            print(f"[BLE] Initial discovery failed: {e!r}; will retry",flush=True)
+    tasks=[]
+    if not a.web:
+        tasks.append(asyncio.create_task(receive_controls(w,control_state)))
     if cfg.get("trainer"):
         tasks.append(asyncio.create_task(
             keep_ftms(
@@ -1324,6 +1518,7 @@ async def main():
         for t in tasks: t.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
         w.close()
+        if web_server: await web_server.close()
         return
     try:
         await asyncio.gather(*tasks)
@@ -1331,6 +1526,7 @@ async def main():
         for t in tasks:t.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
         w.close()
+        if web_server: await web_server.close()
 
 
 

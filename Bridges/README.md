@@ -1,4 +1,4 @@
-# WattzAp Hardware Bridges
+# WattzAp Hardware Bridges and WattzAp 3D
 
 WattzAp uses small external Python programs to communicate with training hardware.
 
@@ -12,7 +12,7 @@ BLE / FTMS devices -> ble_bridge.py ─┼─> TCP/JSON -> WattzAp
 Test simulator ───> trainer_test.py ──┘
 ```
 
-WattzAp acts as a TCP server on:
+In desktop mode, WattzAp acts as a TCP server on:
 
 ```text
 127.0.0.1:28773
@@ -21,8 +21,6 @@ WattzAp acts as a TCP server on:
 The bridges connect as TCP clients and exchange newline-delimited JSON messages.
 
 See the TCP/IP protocol documentation for the full message format.
-
----
 
 ## Python environment
 
