@@ -219,7 +219,7 @@ function updateRoadsideGrass(){
   for(const c of grassChunks)c.mesh.visible=!overview&&c.end>=progress-180&&c.start<=progress+420;
 }
 let ridePoints=[],rideStartTime=null,lastRideRecordAt=-Infinity,routeFileName='ride';
-let route=[],visualRoute=[],total=0,progress=0,paused=false,overviewTarget=new THREE.Vector3(),overviewRadius=400;
+let route=[],visualRoute=[],total=0,progress=0,paused=false,cornerSpeedProfile=null,overviewTarget=new THREE.Vector3(),overviewRadius=400;
 let overviewAzimuth=Math.PI/4,overviewElevation=.85,overviewZoom=1,dragging=false,lastMouseX=0,lastMouseY=0;
 renderer.domElement.addEventListener('pointerdown',e=>{if($('cameraMode').value!=='overview')return;dragging=true;lastMouseX=e.clientX;lastMouseY=e.clientY;renderer.domElement.setPointerCapture(e.pointerId)});
 renderer.domElement.addEventListener('pointerup',()=>dragging=false);
@@ -649,6 +649,7 @@ async function withLoading(message,task){
 async function build(){
   await loadingStage('Preparing route geometry…');
   disposeWorld();total=route.at(-1).d;progress=0;physicsSpeed=0;lastGradeSent=null;$('startPosition').value=0;updateStartLabel();drawProfile();
+  prepareCornerSpeedProfile();
   const step=2,count=Math.ceil(total/step),samples=[];
   for(let i=0;i<=count;i++){
     const d=total*i/count,p=visualSample(d),t=roadNormal(d),nx=t.x,nz=t.z;
@@ -951,10 +952,60 @@ function smoothedGradient(d){
   if(end-start<0.01)return 0;
   return 100*(sample(end).y-sample(start).y)/(end-start);
 }
+// Downhill cornering: estimate curvature from the same smoothed centreline
+// used to render the road. Precompute once per route, not every animation frame.
+// This limits virtual speed only; it never changes the rider's power or FTMS.
+const CORNER_STEP=5;                 // metres between speed-profile samples
+const CORNER_HALF_WINDOW=10;        // metres either side for road headings
+const CORNER_LATERAL_ACCEL=2.5;     // m/s², conservative bicycle cornering
+const CORNER_BRAKING=2.5;           // m/s², automatic virtual deceleration
+const CORNER_DOWNHILL_THRESHOLD=-0.5; // %, avoid restrictions on level/uphill roads
+function prepareCornerSpeedProfile(){
+  cornerSpeedProfile=null;
+  if(total<2||route.length<2)return;
+  const n=Math.max(1,Math.ceil(total/CORNER_STEP)),step=total/n;
+  const limits=new Float32Array(n+1);
+  limits.fill(35); // existing physics maximum, in m/s
+  for(let i=0;i<=n;i++){
+    const d=i*step;
+    if(smoothedGradient(d)>=CORNER_DOWNHILL_THRESHOLD)continue;
+    const h=Math.min(CORNER_HALF_WINDOW,d,total-d);
+    if(h<2)continue;
+    const a=visualSample(d-h),b=visualSample(d),c=visualSample(d+h);
+    const ux=b.x-a.x,uz=b.z-a.z,vx=c.x-b.x,vz=c.z-b.z;
+    const la=Math.hypot(ux,uz),lb=Math.hypot(vx,vz);
+    if(la<.5||lb<.5)continue;
+    const angle=Math.atan2(Math.abs(ux*vz-uz*vx),ux*vx+uz*vz);
+    // Midpoints of the two tangent segments are h metres apart in route distance.
+    const curvature=angle/h;
+    if(curvature>1e-5)limits[i]=Math.min(35,Math.sqrt(CORNER_LATERAL_ACCEL/curvature));
+  }
+  // A backward pass limits the approach speed based on available braking
+  // distance, so the slowdown starts before the bend rather than at its apex.
+  for(let i=n-1;i>=0;i--){
+    const approach=Math.sqrt(limits[i+1]*limits[i+1]+2*CORNER_BRAKING*step);
+    limits[i]=Math.min(limits[i],approach);
+  }
+  cornerSpeedProfile={limits,step};
+}
+function downhillCornerSpeedLimit(d,grade){
+  if(!cornerSpeedProfile||grade>=CORNER_DOWNHILL_THRESHOLD)return Infinity;
+  const {limits,step}=cornerSpeedProfile;
+  const u=Math.max(0,Math.min(limits.length-1,d/step));
+  const i=Math.min(limits.length-2,Math.floor(u)),f=u-i;
+  // Take the lower neighbouring limit; don't interpolate above the safe envelope.
+  return Math.min(limits[i],limits[i+1]);
+}
 let prev=performance.now();function frame(now){requestAnimationFrame(frame);const dt=Math.min(.1,(now-prev)/1000);prev=now;if(loading)return;if(route.length){const gradeActual=smoothedGradient(progress);
   const gradePhysics=Math.max(-15,Math.min(15,gradeActual)); // Cap climbs and descents; bridge handles trainer difficulty scaling.
   const live=telemetry&&now-lastTelemetryAt<3000;
-  const speed=live?(paused?physicsSpeed:updateSpeed(telemetry.power??0,gradePhysics,dt)):0;
+  let speed=live?(paused?physicsSpeed:updateSpeed(telemetry.power??0,gradePhysics,dt)):0;
+  if(live&&!paused){
+    // Uphill riding remains untouched. A downhill bend caps simulated speed,
+    // regardless of power, without adding trainer resistance or brake controls.
+    speed=Math.min(speed,downhillCornerSpeedLimit(progress,gradePhysics));
+    physicsSpeed=speed; // Keep physics and displayed/recorded speed consistent.
+  }
   if(live)sendGradient(gradePhysics,now);
   if(!paused)progress=Math.min(total,progress+speed*dt);updateOdometer(speed,gradeActual,live);recordRide(now,speed,gradeActual,live);if(now-lastProfileDraw>150){drawProfile();lastProfileDraw=now}updateRoadsideGrass();const p=visualSample(progress),dir=visualTangent(progress),pos=new THREE.Vector3(p.x,p.y,p.z),mode=$('cameraMode').value;updateCyclist(pos,dir,speed,live?Number(telemetry.cadence)||0:0,paused?0:dt,mode==='chase');if(mode==='overview'){
     scene.fog=null;
