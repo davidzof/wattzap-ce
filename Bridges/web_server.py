@@ -1,4 +1,13 @@
-"""Shared HTTP + WebSocket transport for WattzAp 3D and the BLE bridge."""
+"""Shared HTTP + WebSocket transport for WattzAp 3D and the BLE bridge.
+
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+Licensed under the PolyForm Noncommercial License 1.0.0.
+Commercial use requires separate written permission
+from the copyright holder.
+
+https://polyformproject.org/licenses/noncommercial/1.0.0/
+"""
 import asyncio
 import json
 from pathlib import Path
@@ -87,6 +96,9 @@ class WebServer:
             self.runner=None
             raise
         print(f'[WEB] http://{self.host}:{self.port}')
+        print(f'[WEB] Serving files from: {self.directory}')
+        if not (self.directory / "index.html").is_file():
+            print('[WEB] WARNING: index.html not found')
 
     async def close(self):
         for ws in list(self.clients): await ws.close()
