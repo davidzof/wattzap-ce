@@ -1,13 +1,16 @@
 # WattzAp 3D — browser cycling simulator
 
+Current Version: 3.2.0
+
 WattzAp 3D is an experimental standalone browser
-front end that can simulat rides anywhere in the world
-using a GPX track.
+front end that can simulate rides anywhere in the world
+using a GPX track, either solo or against AI racers.
 It uses Three.js and Copernicus GLO-30 elevation data to render roads, hills, vegetation and procedural buildings. It is independent of the Wattzap frontend.
 
 ## Installation
 
-Use Python 3.10 or later, a modern browser with WebGL support and an internet connection for the Three.js CDN and initial terrain downloads. Keep these files together:
+Use Python 3.10 or later, a modern browser with WebGL
+support and an internet connection for the Three.js CDN and initial terrain downloads. Keep these files together:
 
 ```text
 index.html
@@ -18,9 +21,10 @@ copernicus_to_wattzap.py
 ```
 
 Use the web-enabled versions of both bridges
-(they accept `--web`);  The HTTP server serves `index.html` from the scripts' directory.
+(they accept `--web`);  The HTTP server
+serves `index.html` from the scripts' directory.
 
-Create a virtual environment:
+Create a Python virtual environment:
 
 ```bash
 python3 -m venv .venv
@@ -91,12 +95,29 @@ Open http://127.0.0.1:28774. Do not open the HTML directly as a local file: the 
 2. Confirm that WebSocket is connected and power telemetry is arriving.
 3. Enter rider weight (75 kg default; 10 kg is added for bicycle and equipment).
 4. Optionally choose a start position and camera (rider, chase or overview).
-5. Pedal to advance along the route. Pause/Resume controls progression; Restart returns to the beginning. Changing the start position or restarting resets the ride recording.
+5. For a solo ride, pedal to advance along the route. Pause/Resume controls progression; Restart returns to the beginning. Changing the start position or restarting resets the ride recording.
 6. Use Save ride GPX to export recorded ride data, including available power, cadence and heart rate. Compatibility of custom GPX extensions varies by application.
 
 The bottom odometer displays route distance, speed, gradient, elevation, power, cadence and the route elevation profile. Power and distance use the same large font. The left panel can be collapsed with the minus button.
 
 Tree density defaults to a target of 20,000 trees, adjustable from 0 to 40,000 in steps of 5,000. Actual placement depends on altitude, terrain and available space. Houses and chalets are procedural, not actual mapped buildings; chalets become less frequent above 1,500 m. Terrain is based on the DEM, with smoothed road geometry and detailed roadside mesh.
+
+## Racing against AI
+
+Select **Race** in the Session menu, set your FTP, the opponents’ FTP spread (±% of yours), and the number of riders (up to 11 including you). Click **New race**, then **Resume** once trainer power is available. Race speed follows the same route and trainer telemetry as solo riding. Coloured dots on the elevation profile show rider positions; **Save race JSON** exports results, attacks and race events.
+
+AI opponents have different racing personalities:
+
+- **Steady:** maintains a consistent effort rather than attacking.
+- **Passive:** conserves energy and benefits from drafting.
+- **Chaser:** reacts to attacks and tries to bridge gaps to riders ahead.
+- **Aggressive:** attacks frequently, especially near the finish.
+- **Opportunist:** looks for openings on climbs and late in the race.
+- **Smart:** balances chasing, attacking and conserving energy according to race conditions.
+
+Riders use **drafting**, a finite **W′ (Critical Power) anaerobic energy reserve**, recovery and fatigue. They can attack, bridge to a breakaway, cooperate and sprint for the line. The peloton alternates between **relaxed, normal and racing** tempo periods: during relaxed phases the bunch backs off and riders can recover, while committed attackers may keep pushing. Short **DS race-radio** notifications report significant moves and changes of pace. Roadside distance-to-go signs and a finish banner mark the closing kilometres.
+
+The racing model was tuned and evaluated through **Monte Carlo simulations involving thousands of simulated racers**, comparing tactics and outcomes across repeated races. It remains experimental; real-trainer races are being used to assess realism and balance.
 
 ## Physics and trainer control
 

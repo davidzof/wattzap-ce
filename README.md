@@ -31,6 +31,11 @@ decouples the data hardware support available in Java.
 Latest Release
 ==============
 
+Version 3.2.0 December 11th 2026
+--------------------------------
+
++ add virtual riding and racing to ble bridge - just for fun
+
 Version 3.1.0 December 3rd 2026
 -------------------------------
 + fix issues in erg mode #118
