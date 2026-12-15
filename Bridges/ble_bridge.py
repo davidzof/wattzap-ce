@@ -83,6 +83,7 @@ GEAR_RESISTANCE_HIGH=0.80
 GRADIENT_RESISTANCE_PER_PERCENT=0.02
 DEFAULT_GRADIENT_SCALE=1.0
 CALIBRATION_WARNING_DAYS=30
+CSC_CADENCE_TIMEOUT_SECONDS=3.0
 
 # Shared discovery reduces the number of Windows BLE scans when multiple
 # sensors are configured. Connection setup remains serialised for BlueZ.
@@ -442,6 +443,20 @@ def parse_ftms(b):
     if f&(1<<9) and len(b)>=o+1:
         out["heartRate"]=b[o]
     return out
+
+def select_ftms_cadence(telemetry, external_cadence, cadence_supported):
+    """Use trainer cadence only if no external CSC sensor is configured.
+
+    If the trainer advertises instantaneous cadence but omits a value in a
+    notification, publish zero. Do not invent cadence for trainers such as
+    the D100 that do not advertise it.
+    """
+    if external_cadence:
+        telemetry.pop("cadence", None)
+    elif cadence_supported:
+        telemetry.setdefault("cadence", 0)
+    return telemetry
+
 
 class VirtualGears:
     """
@@ -891,31 +906,59 @@ async def apply_controls(
                 await apply(state.mode,state.value)
 
 
-async def keep_media_controller_linux(addr,gears,name=None):
-    """
-    Read media buttons from Linux evdev.
+# Only unconsumed media keys are sent to the frontend. The frontend is free
+# to ignore these messages; the bridge does not change any camera/ride state.
+def publish_media_button(transport, button, action, code, platform):
+    print(f"[MEDIA] {button} {action} ({platform}: {code})", flush=True)
+    if transport is not None:
+        transport.send({
+            "type": "media_button",
+            "button": button,
+            "action": action,
+            "code": str(code),
+            "source": platform,
+        })
 
-    BLE HID remotes are normally claimed by BlueZ's HID-over-GATT support and
-    exposed as kernel input devices.  Reading /dev/input/event* is therefore
-    more reliable than trying to subscribe to the HID GATT reports with Bleak.
 
-    Common media mappings:
-      KEY_NEXTSONG / KEY_VOLUMEUP   -> gear up
-      KEY_PREVIOUSSONG / KEY_VOLUMEDOWN -> gear down
-    """
+def linux_media_button(code):
+    # Use symbolic names from evdev so this also works with older evdev builds.
+    name=ecodes.KEY.get(code, str(code))
+    if isinstance(name, list):
+        name=name[0]
+    mapping={
+        "KEY_PLAYPAUSE":"play_pause",
+        "KEY_NEXTSONG":"next_track",
+        "KEY_PREVIOUSSONG":"previous_track",
+        "KEY_HOMEPAGE":"homepage",
+        "KEY_PLAY":"play",
+        "KEY_PAUSE":"pause",
+        "KEY_STOPCD":"stop",
+        "KEY_MUTE":"mute",
+        "KEY_MEDIA":"media",
+        "KEY_SELECT":"select",
+        "KEY_ENTER":"enter",
+        "KEY_OK":"select",
+    }
+    return mapping.get(name, name.lower().removeprefix("key_")),name
+
+
+async def keep_media_controller_linux(addr,gears,name=None,transport=None,
+                                      probe=False):
+    """Use BlueZ HID/evdev input; forward media events except system power keys."""
     if InputDevice is None:
-        print("[GEAR] python-evdev is required for BLE media controllers")
-        print("[GEAR] install with: pip install evdev")
+        print("[MEDIA] python-evdev is required (pip install evdev)")
         return
 
     wanted=(name or "SmartRemote").lower()
     current_path=None
     device=None
+    # Only the volume buttons control virtual gears. Track buttons are
+    # forwarded to the frontend, never consumed as gear changes.
+    up_codes={ecodes.KEY_VOLUMEUP}
+    down_codes={ecodes.KEY_VOLUMEDOWN}
 
     while True:
         try:
-            # Re-discover the input node because /dev/input/eventN can change
-            # whenever the remote reconnects.
             matches=[]
             for path in list_devices():
                 try:
@@ -926,86 +969,78 @@ async def keep_media_controller_linux(addr,gears,name=None):
                         d.close()
                 except Exception:
                     pass
-
             if not matches:
                 if current_path is not None:
-                    print(f"[GEAR] media controller disconnected: {name or 'SmartRemote'}")
+                    print(f"[MEDIA] controller disconnected: {name or 'SmartRemote'}")
                     current_path=None
                 await asyncio.sleep(2)
                 continue
-
             device=matches[0]
             for extra in matches[1:]:
                 extra.close()
-
             if device.path!=current_path:
                 current_path=device.path
-                print(f"[GEAR] media controller ready: {device.name} ({device.path})")
+                print(f"[MEDIA] controller ready: {device.name} ({device.path})")
                 gears.show()
-
             async for event in device.async_read_loop():
                 if event.type!=ecodes.EV_KEY:
                     continue
-
-                # value 1 = key down, 2 = autorepeat, 0 = release.
-                # Only act on the initial key press.
-                if event.value!=1:
+                if event.value not in (0,1,2):
                     continue
-
+                action={0:"release",1:"press",2:"repeat"}[event.value]
                 code=event.code
-
-                if code in (
-                        ecodes.KEY_NEXTSONG,
-                        ecodes.KEY_VOLUMEUP,
-                        getattr(ecodes, "KEY_FASTFORWARD", -1)):
-                    gears.up()
-
-                elif code in (
-                        ecodes.KEY_PREVIOUSSONG,
-                        ecodes.KEY_VOLUMEDOWN,
-                        getattr(ecodes, "KEY_REWIND", -1)):
-                    gears.down()
-
+                if code in up_codes:
+                    if event.value==1: gears.up()
+                    if probe: print(f"[MEDIA TEST] gear_up {action} code={code}")
+                elif code in down_codes:
+                    if event.value==1: gears.down()
+                    if probe: print(f"[MEDIA TEST] gear_down {action} code={code}")
                 else:
-                    keyname=ecodes.KEY.get(code, str(code))
-                    print(f"[GEAR] unmapped key {keyname}")
-
+                    button,keyname=linux_media_button(code)
+                    # The remote can emit KEY_POWER on a long track press.
+                    # Never forward a system power command to WattzAp.
+                    # Linux itself may still show its shutdown dialog.
+                    if keyname in ("KEY_POWER", "KEY_SLEEP", "KEY_SUSPEND", "KEY_HOMEPAGE"):
+                        # System/secondary long-press keys are not used by WattzAp.
+                        if probe:
+                            print(f"[MEDIA TEST] ignored system key {action} ({keyname})")
+                        continue
+                    # No duplicate repeated actions; a press + release is
+                    # sufficient for short/long presses in the browser.
+                    if event.value!=2:
+                        publish_media_button(transport,button,action,keyname,"linux")
+                    elif probe:
+                        print(f"[MEDIA TEST] {button} repeat ({keyname})")
         except asyncio.CancelledError:
             raise
         except PermissionError as e:
-            print("[GEAR] cannot read input device:",e)
-            print("[GEAR] add the user to the 'input' group or run with suitable permissions")
+            print("[MEDIA] cannot read input device:",e)
+            print("[MEDIA] add user to 'input' group or grant event-device access")
             await asyncio.sleep(5)
         except OSError:
-            # Typical when a wireless input device disconnects.
             current_path=None
             await asyncio.sleep(2)
         except Exception as e:
-            print("[GEAR] media controller error",e)
+            print("[MEDIA] controller error",e)
             await asyncio.sleep(2)
         finally:
             if device is not None:
-                try:
-                    device.close()
-                except Exception:
-                    pass
+                try: device.close()
+                except Exception: pass
                 device=None
 
 
-async def keep_media_controller_windows(gears):
-    """Read standard Windows media keys without any extra Python packages.
+async def keep_media_controller_windows(gears,transport=None,probe=False):
+    """Windows global keyboard hook: media keys (not remote-specific).
 
-    The remote must first be paired in Windows Bluetooth settings and must
-    appear to Windows as a keyboard/media-key HID device. The low-level
-    keyboard hook sees global media keys, including those from other devices;
-    Windows does not identify the originating device through this API.
+    In probe mode other key presses are printed to identify how a remote's
+    centre button is presented; ordinary keys are NOT forwarded to Wattzap.
     """
     import ctypes
     from ctypes import wintypes
 
     user32=ctypes.WinDLL("user32",use_last_error=True)
     kernel32=ctypes.WinDLL("kernel32",use_last_error=True)
-
     WH_KEYBOARD_LL=13
     WM_KEYDOWN=0x0100
     WM_KEYUP=0x0101
@@ -1013,8 +1048,19 @@ async def keep_media_controller_windows(gears):
     WM_SYSKEYUP=0x0105
     WM_QUIT=0x0012
     PM_NOREMOVE=0x0000
-    keys={0xAF:"up",0xAE:"down",0xB0:"up",0xB1:"down"}
-    # VK_VOLUME_UP, VK_VOLUME_DOWN, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PREV_TRACK.
+    gear_keys={0xAF:"up",0xAE:"down"}
+    # Windows Virtual-Key codes: media play/pause, browser home, and
+    # application controls. Do not forward normal alphanumeric/Enter keys.
+    # Windows power/sleep keys are intentionally not forwarded.
+    media_keys={
+        0xB0:"next_track", 0xB1:"previous_track",
+        0xB3:"play_pause", 0xB2:"stop", 0xAD:"mute",
+        0xA6:"browser_back", 0xA7:"browser_forward",
+        # Browser Home (0xAC) is a secondary/long-press system key,
+        # deliberately not forwarded.
+        0xB4:"launch_mail", 0xB5:"launch_media", 0xB6:"launch_app1",
+        0xB7:"launch_app2",
+    }
 
     class KBDLLHOOKSTRUCT(ctypes.Structure):
         _fields_=[("vkCode",wintypes.DWORD),
@@ -1059,22 +1105,41 @@ async def keep_media_controller_windows(gears):
         @HOOKPROC
         def callback(code,wparam,lparam):
             if code>=0:
-                key=ctypes.cast(lparam,ctypes.POINTER(KBDLLHOOKSTRUCT)).contents.vkCode
-                if key in keys:
-                    if wparam in (WM_KEYDOWN,WM_SYSKEYDOWN):
-                        if key not in pressed:
-                            pressed.add(key)
-                            fn=gears.up if keys[key]=="up" else gears.down
+                info=ctypes.cast(lparam,ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                key=int(info.vkCode)
+                is_down=wparam in (WM_KEYDOWN,WM_SYSKEYDOWN)
+                is_up=wparam in (WM_KEYUP,WM_SYSKEYUP)
+                if key in gear_keys or key in media_keys or probe:
+                    if is_down and key not in pressed:
+                        pressed.add(key)
+                        if key in gear_keys:
+                            fn=gears.up if gear_keys[key]=="up" else gears.down
                             loop.call_soon_threadsafe(fn)
-                    elif wparam in (WM_KEYUP,WM_SYSKEYUP):
+                            if probe:
+                                loop.call_soon_threadsafe(
+                                    print,f"[MEDIA TEST] gear_{gear_keys[key]} press vk=0x{key:02x}")
+                        elif key in media_keys:
+                            loop.call_soon_threadsafe(
+                                publish_media_button,transport,media_keys[key],
+                                "press",f"VK_0x{key:02X}","windows")
+                        elif probe:
+                            loop.call_soon_threadsafe(
+                                print,f"[MEDIA TEST] unmapped press vk=0x{key:02x} scan=0x{info.scanCode:02x}")
+                    elif is_up:
                         pressed.discard(key)
-            # Do not swallow volume/media keys: Windows may still act on them.
+                        if key in media_keys:
+                            loop.call_soon_threadsafe(
+                                publish_media_button,transport,media_keys[key],
+                                "release",f"VK_0x{key:02X}","windows")
+                        elif probe:
+                            loop.call_soon_threadsafe(
+                                print,f"[MEDIA TEST] release vk=0x{key:02x} scan=0x{info.scanCode:02x}")
+            # Preserve Windows normal media/volume behaviour.
             return user32.CallNextHookEx(hook,code,wparam,lparam)
 
         try:
             thread_id[0]=kernel32.GetCurrentThreadId()
             msg=wintypes.MSG()
-            # Ensure this thread has a message queue before signalling ready.
             user32.PeekMessageW(ctypes.byref(msg),None,0,0,PM_NOREMOVE)
             hook=user32.SetWindowsHookExW(WH_KEYBOARD_LL,callback,None,0)
             if not hook:
@@ -1095,8 +1160,8 @@ async def keep_media_controller_windows(gears):
     await asyncio.to_thread(ready.wait)
     if startup_error[0]:
         raise RuntimeError("Windows media-key listener failed") from startup_error[0]
-    print("[GEAR] Windows media keys ready (volume +/- and next/previous track)")
-    print("[GEAR] Note: these are global keys; Windows volume may also change")
+    print("[MEDIA] Windows media keys ready (volume=gears; track/play=frontend)")
+    if probe: print("[MEDIA TEST] probing all keyboard keys; test remote buttons, then Ctrl+C")
     gears.show()
     try:
         while t.is_alive():
@@ -1107,14 +1172,13 @@ async def keep_media_controller_windows(gears):
         await asyncio.to_thread(t.join,1.0)
 
 
-async def keep_media_controller(addr,gears,name=None):
+async def keep_media_controller(addr,gears,name=None,transport=None,probe=False):
     if sys.platform=="win32":
-        await keep_media_controller_windows(gears)
+        await keep_media_controller_windows(gears,transport,probe)
     elif sys.platform.startswith("linux"):
-        await keep_media_controller_linux(addr,gears,name)
+        await keep_media_controller_linux(addr,gears,name,transport,probe)
     else:
-        print(f"[GEAR] media keys unsupported on {sys.platform}")
-
+        print(f"[MEDIA] media keys unsupported on {sys.platform}")
 
 async def keep_hr(addr,w):
     failures=0
@@ -1152,27 +1216,70 @@ async def keep_hr(addr,w):
 
 
 async def keep_csc(addr,w):
-    parser=CSC()
     failures=0
     while True:
         c=None
+        # CSC revolution counters belong to one BLE connection. Do not compare
+        # the first sample after reconnect with counters from an older session.
+        parser=CSC()
+        last_valid_cadence=time.monotonic()
+        cadence_is_zero=True
+        disconnected_notified=False
+
+        def clear_cadence(force=False):
+            nonlocal cadence_is_zero
+            # Avoid repeated timeout zeros, but explicitly clear on disconnect.
+            if force or not cadence_is_zero:
+                w.send({"cadence": 0})
+                cadence_is_zero=True
+
         try:
             print("[BLE] CSC",addr)
             def disconnected(_):
+                nonlocal disconnected_notified
+                disconnected_notified=True
+                clear_cadence(force=True)
                 print(f"[BLE] CSC disconnected ({addr})",flush=True)
             c=await connect_ble(addr,on_disconnect=disconnected)
             failures=0
-            await c.start_notify(
-                CSC_CHAR,
-                lambda _,b: w.send(parser.parse(bytes(b))))
+
+            def csc_cb(_,b):
+                nonlocal last_valid_cadence, cadence_is_zero
+                raw=bytes(b)
+                x=parser.parse(raw)
+                # Preserve the existing behaviour: when crank data is present
+                # but no cadence can be calculated, send zero. Wheel-only
+                # notifications must not reset the cadence timeout.
+                if raw and (raw[0] & 0x02):
+                    x.setdefault("cadence", 0)
+                if "cadence" in x:
+                    if x["cadence"] > 0:
+                        last_valid_cadence=time.monotonic()
+                        cadence_is_zero=False
+                    else:
+                        cadence_is_zero=True
+                if x:
+                    w.send(x)
+
+            await c.start_notify(CSC_CHAR,csc_cb)
+            # Clear any stale display state while waiting for the first sample.
+            w.send({"cadence": 0})
+            last_valid_cadence=time.monotonic()
             while c.is_connected:
-                await asyncio.sleep(1)
+                if (not cadence_is_zero and
+                        time.monotonic()-last_valid_cadence >= CSC_CADENCE_TIMEOUT_SECONDS):
+                    print(f"[BLE] CSC cadence inactive for "
+                          f"{CSC_CADENCE_TIMEOUT_SECONDS:g}s; sending 0 RPM",flush=True)
+                    clear_cadence()
+                await asyncio.sleep(0.25)
+            clear_cadence()
             print(f"[BLE] CSC connection ended ({addr})",flush=True)
         except asyncio.CancelledError:
             raise
         except Exception as e:
             print("[BLE] CSC error",repr(e),flush=True)
         finally:
+            clear_cadence(force=not disconnected_notified)
             if c is not None:
                 try:
                     if c.is_connected:
@@ -1209,10 +1316,17 @@ async def keep_ftms(
             c=await connect_ble(addr,on_disconnect=disconnected)
             failures=0
 
+            # A trainer that advertises instantaneous cadence should send a
+            # numeric RPM on every telemetry update; absent values become 0.
+            # External CSC configuration always takes precedence, with no
+            # automatic fallback if that sensor disconnects.
+            cadence_supported=False
+
             def cb(_,b):
-                x=parse_ftms(bytes(b))
-                if cfg.get("cadence"):
-                    x.pop("cadence",None)
+                x=select_ftms_cadence(
+                    parse_ftms(bytes(b)),
+                    external_cadence=bool(cfg.get("cadence")),
+                    cadence_supported=cadence_supported)
                 if cfg.get("heartRate"):
                     x.pop("heartRate",None)
 
@@ -1228,7 +1342,13 @@ async def keep_ftms(
             resistance_range=None
             try:
                 features=await c.read_gatt_char(FTMS_FEATURE)
-                print_ftms_features(features)
+                machine_features,_=print_ftms_features(features)
+                cadence_supported=bool(
+                    machine_features is not None and (machine_features & (1<<2)))
+                print("[FTMS] cadence source: " + (
+                    "external CSC" if cfg.get("cadence") else
+                    "trainer" if cadence_supported else
+                    "unavailable (trainer does not advertise cadence)"))
             except Exception as e:
                 print("[FTMS] unable to read feature flags",e)
 
@@ -1308,7 +1428,9 @@ async def main():
     ap.add_argument("--trainer"); ap.add_argument("--cadence"); ap.add_argument("--hr")
     ap.add_argument("--media-controller")
     ap.add_argument("--test-media-keys",action="store_true",
-                    help="test gear buttons without WattzAp or a trainer")
+                    help="probe remote buttons without WattzAp or a trainer")
+    ap.add_argument("--probe-all-keys",action="store_true",
+                    help="with --test-media-keys, print unrecognised Windows key codes")
     ap.add_argument("--save",action="store_true")
     ap.add_argument("--show-config",action="store_true")
     ap.add_argument(
@@ -1385,7 +1507,8 @@ async def main():
     if a.test_media_keys:
         print("[GEAR] media-key test; press Ctrl+C to stop")
         await keep_media_controller(cfg.get("mediaController"),VirtualGears(),
-                                    cfg.get("mediaControllerName"))
+                                    cfg.get("mediaControllerName"),
+                                    probe=a.probe_all_keys or sys.platform.startswith("linux"))
         return
 
     if a.scan:
@@ -1501,14 +1624,16 @@ async def main():
         tasks.append(asyncio.create_task(
             keep_hr(cfg["heartRate"],w)))
         await asyncio.sleep(0.5)
-    if a.virtual_gears:
+    # Media events can reach the browser even without virtual gearing.
+    if a.virtual_gears or a.web:
         if cfg.get("mediaController") or sys.platform=="win32":
             tasks.append(asyncio.create_task(
                 keep_media_controller(
                     cfg.get("mediaController"),
                     gears,
-                    cfg.get("mediaControllerName"))))
-        else:
+                    cfg.get("mediaControllerName"),
+                    transport=w)))
+        elif a.virtual_gears:
             print(
                 "[GEAR] --virtual-gears requested but no media controller "
                 "is configured",
