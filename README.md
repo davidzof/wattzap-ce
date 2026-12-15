@@ -31,10 +31,21 @@ decouples the data hardware support available in Java.
 Latest Release
 ==============
 
+Version 3.4.0 December 15th 2026
+--------------------------------
+
++ Forward any unconsumed media buttons from the bridge to the frontend app to allow it to control features.
+
+Version 3.3.0 December 11th 2026
+--------------------------------
+
++ add virtual racing to ble bridge
+
 Version 3.2.0 December 11th 2026
 --------------------------------
 
-+ add virtual riding and racing to ble bridge - just for fun
++ add virtual riding to the ble bridge - just for fun
+
 
 Version 3.1.0 December 3rd 2026
 -------------------------------
