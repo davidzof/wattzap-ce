@@ -79,6 +79,57 @@ For quick experiments, use **Or load local GPX**. This opens a GPX directly from
 Troubleshooting: open `http://127.0.0.1:28774/api/routes` to check the discovered routes, or `http://127.0.0.1:28774/routes/my_route.gpx` to check an individual route. If `/api/routes` returns 404, replace the old `web_server.py` with the route-enabled version and restart the bridge.
 
 
+## Optional ESA WorldCover landscape (experimental)
+
+The terrain converter can embed **ESA WorldCover 2021 v200** land-cover classes
+in the existing `.dem.json`. This currently affects **tree placement only**, not
+ground colours, buildings, roadside grass or the elevation model.
+
+```bash
+python copernicus_to_wattzap.py "routes/alpe_dhuez.gpx" --worldcover
+```
+
+The command writes `routes/alpe_dhuez.dem.json` alongside the GPX as usual.
+WorldCover's public 3° Cloud Optimized GeoTIFFs are read remotely using
+GDAL HTTP range requests; you need an internet connection and a rasterio/GDAL
+build with HTTPS support. It does **not** intentionally download whole tiles.
+Alternatively, use previously downloaded WorldCover v200 tiles:
+
+```bash
+python copernicus_to_wattzap.py "routes/alpe_dhuez.gpx" --worldcover \
+    --worldcover-dir /path/to/worldcover-tiles
+```
+
+The optional JSON fields are `landCoverSource` and `landCover`, where
+`landCover` is a row-major array aligned with the existing DEM elevation grid.
+WorldCover class **10** identifies mapped tree cover; other classes remain
+open for tree placement. Existing slope, road, building and ground-clearance
+checks still apply. The tree-density slider has been removed. The renderer
+uses an internal cap of 20,000 trees, and the actual placed count depends on
+route length, mapped forest area and terrain clearance. Tree cover is a
+classification, not a tree-by-tree map.
+
+**Stage 2:** The renderer also uses mapped classes for broad surface colours:
+forest understory, grassland, cropland, shrubland, built-up areas, exposed ground,
+snow/ice, water, wetlands and moss/lichen. Cropland has subtle repeatable colour
+variation and faint row-like shading; grass cards are thinned in cropland and
+suppressed over built-up, bare and water classes. This changes colours and
+existing grass placement only; it does not add crop geometry, field boundaries,
+hedgerows, new buildings, or a flat water surface. Older DEMs and GPX-only
+routes retain the original procedural terrain colouring. No reconversion is
+needed for DEMs that already contain valid WorldCover arrays.
+
+Existing `.dem.json` files **without** `landCover` retain the original
+procedural tree placement, as do locally loaded GPX-only routes. The file
+format remains `wattzap-dem-v1`; there is no mandatory conversion. If a
+WorldCover tile is unavailable, the converter reports an error instead of
+silently generating incorrect data; omit `--worldcover` to create the
+traditional elevation-only DEM.
+
+Data attribution: © ESA WorldCover project 2021 / Contains modified Copernicus
+Sentinel data (2021) processed by ESA WorldCover consortium.
+See https://esa-worldcover.org/en/data-access.
+
 ## Test without hardware
 
 ```bash
@@ -121,7 +172,7 @@ Open http://127.0.0.1:28774. Do not open the HTML directly as a local file: the 
 
 The bottom odometer displays route distance, speed, gradient, elevation, power, cadence and the route elevation profile. Power and distance use the same large font. The left panel can be collapsed with the minus button.
 
-Tree density defaults to a target of 20,000 trees, adjustable from 0 to 40,000 in steps of 5,000. Actual placement depends on altitude, terrain and available space. Houses and chalets are procedural, not actual mapped buildings; chalets become less frequent above 1,500 m. Terrain is based on the DEM, with smoothed road geometry and detailed roadside mesh.
+The renderer caps trees at 20,000, with no density slider. Actual placement depends on route length, available space, terrain slope and, when provided, ESA WorldCover tree-cover classification. Houses and chalets are procedural, not actual mapped buildings; chalets become less frequent above 1,500 m. Terrain is based on the DEM, with smoothed road geometry and detailed roadside mesh.
 
 ## Racing against AI
 
@@ -189,7 +240,7 @@ Virtual road speed is calculated from fresh power telemetry, rider and bicycle m
 - If rider profiles show defaults or HTTP 404, check the exact filename `riders.json`, its location beside `index.html`, and the `web_server.py` static-file allowlist. The configuration is loaded automatically when the page starts.
 - If the page loads but does not move, check WebSocket status and fresh power telemetry. Close other apps connected to the trainer if control cannot be acquired.
 - If the 3D view is blank, check WebGL and internet access to the Three.js CDN.
-- If rendering is slow, reduce tree density; GPU utilisation matters as well as CPU utilisation.
+- If rendering is slow, GPU utilisation matters as well as CPU utilisation; tree count has a fixed internal cap of 20,000.
 - For a second computer on a trusted LAN, use `--web-host 0.0.0.0` and browse to the bridge computer's LAN IP on port 28774. `--web-port` changes the port. Allow the port through the firewall only on trusted networks. There is no authentication; never expose this service to the internet. Use one controlling browser at a time.
 
 **Safety:** Start at low resistance. Stop pedalling and disconnect the trainer if resistance behaves unexpectedly. The web transport does not implement a trainer-neutralisation watchdog on browser disconnect; do not assume closing the browser resets resistance.

@@ -37,7 +37,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#8db4d0;color:white;fo
 <div id="live" style="margin-top:10px;padding:9px;background:#243b48;border-radius:6px;line-height:1.65">WebSocket: connecting…<br>Power: — · Cadence: —<br>Gear: — · HR: —</div>
 <label>Start position: <span id="startLabel">0.00 km</span></label><input id="startPosition" type="range" min="0" max="1000" value="0" step="1">
 <label for="riderWeight">Rider weight (kg)</label><input id="riderWeight" type="number" min="25" max="250" step="0.5" value="75" style="width:85px"> <small>+ 10 kg bicycle/equipment</small>
-<label for="treeDensity">Tree density: <span id="densityLabel">20,000 target</span> · <span id="treeCountLabel">—</span></label><input id="treeDensity" type="range" min="0" max="40000" step="5000" value="20000">
+<small id="treeCountLabel" role="status">Trees: —</small>
 <small id="buildingCount">Buildings: —</small>
 <label for="sessionMode">Session</label><select id="sessionMode"><option value="solo">Solo ride</option><option value="race">Race against AI (0.8)</option></select>
 <div id="aiPreviewArea"><label><input id="aiPreview" type="checkbox"> Show AI bunch (visual preview)</label><small>10 demo cyclists, not yet connected to the race engine. Preview runs without a trainer.</small></div>
@@ -813,6 +813,14 @@ function buildRoadsideGrass(samples,index,terrainHeight){
       const off=3.65+Math.pow(rnd(),1.25)*9.5;
       const x=p.x-side*t.z*off,z=p.z+side*t.x*off;
       if(index.nearest(x,z).dist<3.55)continue; // Other switchback nearby.
+      // Preserve procedural grass on older DEMs/GPX-only rides. For mapped
+      // land cover, reserve roadside blades for vegetation-bearing classes.
+      const cover=landCoverAt(x,z);
+      if(demData?.landCover){
+        if(cover===40){if(rnd()>.18)continue;} // Crops aren't long meadow grass.
+        else if(cover===10){if(rnd()>.5)continue;}
+        else if(cover!==30&&cover!==20&&cover!==90&&cover!==95)continue;
+      }
       const y=terrainHeight(x,z,p.y-.04);
       // Grass sits just above the generated terrain, without touching asphalt.
       const height=.32+rnd()*.55,width=.45+rnd()*.48;
@@ -827,6 +835,64 @@ function buildRoadsideGrass(samples,index,terrainHeight){
     if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
     mesh.frustumCulled=false;mesh.visible=false;
     world.add(mesh);grassChunks.push({mesh,start,end});
+  }
+}
+// Stage 2b: inexpensive land-cover surface detail. Reuses the existing
+// crossed grass-card geometry and chunk culling: no new texture downloads,
+// hedgerow geometry, crop polygons or per-frame land-cover sampling.
+// This is intentionally a *visual impression*, not a crop/vegetation survey.
+const SURFACE_DETAIL_CAP=16000;
+function buildLandCoverDetails(index,terrainInfo){
+  if(!demData?.landCover)return; // Older DEM/GPX scenery stays unchanged.
+  const chunkMeters=260,instancesPerChunk=850;
+  const nChunks=Math.max(1,Math.ceil(total/chunkMeters));
+  // Avoid uncontrolled growth on longer routes; preserve density on short rides.
+  const perChunk=Math.min(instancesPerChunk,Math.ceil(SURFACE_DETAIL_CAP/nChunks));
+  const dummy=new THREE.Object3D(),colour=new THREE.Color();
+  const meadowMat=vergeGrassMat;
+  // Identical shader/texture to meadow grass but crops are lower, slightly
+  // yellower and placed on a loose, world-aligned 2.5m agricultural row grid.
+  // One InstancedMesh per class per route chunk keeps draw calls modest.
+  let seed=719503;
+  const rnd=()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296;};
+  for(let start=0;start<total;start+=chunkMeters){
+    const end=Math.min(start+chunkMeters,total);
+    const meadow=new THREE.InstancedMesh(bladeGeo,meadowMat,perChunk);
+    const crops=new THREE.InstancedMesh(bladeGeo,meadowMat,perChunk);
+    const meshes=[[meadow,30],[crops,40]];
+    const placed={30:0,40:0};
+    for(let i=0;i<perChunk*3 && placed[30]+placed[40]<perChunk;i++){
+      const d=start+rnd()*(end-start),p=visualSample(d);
+      const t=visualTangent(d),side=rnd()<.5?-1:1;
+      const off=12+rnd()*95;
+      let x=p.x-side*t.z*off,z=p.z+side*t.x*off;
+      const type=landCoverAt(x,z);
+      if(type!==30&&type!==40)continue;
+      // Crop plants form faint parallel rows in world coordinates. They are
+      // decorative, not claimed field orientations from geographical data.
+      if(type===40){z=Math.round(z/2.5)*2.5+(rnd()-.5)*.24;}
+      if(!terrainInfo.valid(x,z)||index.nearest(x,z).dist<9||terrainInfo.slope(x,z)>.35)continue;
+      const ground=terrainInfo.height(x,z);
+      if(!Number.isFinite(ground))continue;
+      const n=placed[type]++;
+      const mesh=type===30?meadow:crops;
+      dummy.position.set(x,ground-.02,z);
+      dummy.rotation.set(0,type===40?0:rnd()*Math.PI*2,0);
+      // Keep meadow detail naturally irregular, crop cards short and ordered.
+      if(type===30)dummy.scale.set(.4+rnd()*.55,.27+rnd()*.43,.4+rnd()*.55);
+      else dummy.scale.set(.28+rnd()*.12,.16+rnd()*.16,.28+rnd()*.12);
+      dummy.updateMatrix();mesh.setMatrixAt(n,dummy.matrix);
+      if(type===30)colour.setHSL(.19+rnd()*.07,.30+rnd()*.18,.42+rnd()*.15);
+      else colour.setHSL(.17+rnd()*.025,.30+rnd()*.12,.43+rnd()*.12);
+      mesh.setColorAt(n,colour);
+    }
+    for(const [mesh,type] of meshes){
+      if(!placed[type])continue;
+      mesh.count=placed[type];mesh.instanceMatrix.needsUpdate=true;
+      if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+      mesh.frustumCulled=false;mesh.visible=false;
+      world.add(mesh);grassChunks.push({mesh,start,end});
+    }
   }
 }
 function updateRoadsideGrass(){
@@ -1018,6 +1084,62 @@ function altitudeColor(meters){
 // A sparse, world-aligned heightfield. Unlike road-relative strips, every
 // triangle is bounded by a fixed grid cell and cannot stretch across hairpins.
 let demData=null,demOffset=0;
+// WorldCover classes share the same origin, spacing and row-major layout as
+// the heights array. Use categorical nearest-neighbour sampling (not bilinear).
+function landCoverAt(x,z){
+  if(!demData?.landCover)return null;
+  const gx=Math.round((x-demData.x0)/demData.spacing);
+  const gz=Math.round((z-demData.z0)/demData.spacing);
+  if(gx<0||gz<0||gx>=demData.nx||gz>=demData.nz)return null;
+  const code=demData.landCover[gz*demData.nx+gx];
+  return code===0?null:code;
+}
+// Stage 2 colour palette: interpret broad WorldCover classes, not individual
+// fields, trees or hedgerows. Existing altitude/slope colouring is the fallback.
+const coverColours={
+  10:0x355d37, // forest understory
+  20:0x82915a, // shrubland
+  30:0x78a45b, // grassland/pasture
+  40:0xa2a66b, // cropland (varies gently by patch and rows)
+  50:0x97918a, // built-up
+  60:0x938b7c, // exposed ground
+  70:0xd9e1df, // snow/ice
+  80:0x4d8caa, // water (colour only, no flat water mesh yet)
+  90:0x628f77, // wetland
+  95:0x477765, // mangroves
+  100:0xa39d79 // moss and lichen
+};
+// Interpolate the *colour* of neighbouring classified cells to avoid 20m
+// hard-edged squares. Unknown classes revert to altitude-based terrain.
+function mappedGroundColour(x,z,base){
+  if(!demData?.landCover)return null;
+  const u=(x-demData.x0)/demData.spacing,v=(z-demData.z0)/demData.spacing;
+  const ix=Math.floor(u),iz=Math.floor(v);
+  if(ix<0||iz<0||ix>=demData.nx-1||iz>=demData.nz-1)return null;
+  const fx=u-ix,fz=v-iz,n=demData.nx,lc=demData.landCover;
+  const codes=[lc[iz*n+ix],lc[iz*n+ix+1],lc[(iz+1)*n+ix],lc[(iz+1)*n+ix+1]];
+  const weights=[(1-fx)*(1-fz),fx*(1-fz),(1-fx)*fz,fx*fz];
+  const colour=new THREE.Color(0x000000);let sum=0;
+  for(let i=0;i<4;i++){
+    const hex=coverColours[codes[i]];
+    if(hex===undefined)continue;
+    const c=new THREE.Color(hex);
+    // Repeatable, broad agricultural colour variation. No invented field
+    // polygons: subtle blocks and low-amplitude furrows are purely cosmetic.
+    if(codes[i]===40){
+      const patch=Math.sin(Math.floor(x/95)*18.7+Math.floor(z/115)*7.3);
+      const rows=Math.sin(x*.65+z*.16);
+      c.multiplyScalar(0.94+0.075*patch+0.025*rows);
+    }else if(codes[i]===30){
+      c.multiplyScalar(.96+.04*Math.sin(x*.015)*Math.cos(z*.019));
+    }
+    colour.r+=c.r*weights[i];colour.g+=c.g*weights[i];colour.b+=c.b*weights[i];sum+=weights[i];
+  }
+  if(sum<.001)return null;
+  colour.multiplyScalar(1/sum);
+  // Retain a modest altitude tint to avoid the same shade at every elevation.
+  return colour.lerp(base,0.12);
+}
 function makeTerrain(index,samples,baseElevation){
   const spacing=24,extent=168,cellRadius=Math.ceil(extent/spacing);
   const occupied=new Set(),key=(ix,iz)=>ix+','+iz;
@@ -1088,10 +1210,16 @@ function makeTerrain(index,samples,baseElevation){
     const gz=(height(x,z+r)-height(x,z-r))/(2*r);
     const grade=Math.hypot(gx,gz); // rise/run, e.g. 0.65 = 65% slope
     const rock=THREE.MathUtils.smoothstep(grade,0.45,0.85);
-    const grassy=altitudeColor(baseElevation+y);
+    const base=altitudeColor(baseElevation+y);
+    const mapped=mappedGroundColour(x,z,base);
+    const grassy=mapped??base;
     const stone=new THREE.Color(0x77776e);
     stone.multiplyScalar(0.88+0.12*(0.5+0.5*Math.sin(x*.047+z*.063)));
-    return grassy.lerp(stone,rock);
+    // WorldCover bare ground/snow/water should not be overridden by the
+    // old universal rock slope shading, but preserve it for vegetated slopes.
+    const cover=landCoverAt(x,z);
+    const preserve=demData?.landCover&&[50,60,70,80].includes(cover);
+    return grassy.lerp(stone,preserve?0:rock);
   }
   function validTerrain(x,z){
     // A DEM height does not imply a visible terrain triangle. Check the
@@ -1302,6 +1430,7 @@ async function build(){
   await loadingStage('Building road and grass…');
   meshFromStrips([road],roadMat);meshFromStrips([edgeL,edgeR],lineMat);makeRaceSigns();
   buildRoadsideGrass(samples,index,(x,z)=>terrainSurface(x,z));
+  buildLandCoverDetails(index,terrainInfo);
   // Sparse, deterministic roadside buildings; independent of forest density.
   await loadingStage('Adding buildings…');
   const buildings=[];
@@ -1370,7 +1499,6 @@ async function build(){
     forestMeshes=[];
   // Alpine conifers: a trunk and three overlapping tapered foliage tiers.
   // All four parts are instanced, so even dense forests need only four draw calls.
-  if(Number($('treeDensity').value)===0){$('treeCountLabel').textContent='0 trees';return;}
   const trunkGeo=new THREE.CylinderGeometry(.16,.28,3.5,6);
   const foliageGeos=[
     new THREE.ConeGeometry(2.15,3.7,8),
@@ -1379,8 +1507,11 @@ async function build(){
   ];
   const trunkMat=new THREE.MeshStandardMaterial({color:0x654830,roughness:1});
   const leafMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,flatShading:true});
-  const treeCount=Number($('treeDensity').value);
-  const maxAttempts=Math.min(treeCount*12,Math.ceil(total*12));
+  const treeCount=20000; // Internal performance cap; no UI setting.
+   // Mapped forests may occupy only a small fraction of a route corridor.
+   const mappedForest=!!demData?.landCover;
+   const maxAttempts=mappedForest?Math.min(treeCount*35,Math.ceil(total*30)):
+                                  Math.min(treeCount*12,Math.ceil(total*12));
   const trunks=new THREE.InstancedMesh(trunkGeo,trunkMat,treeCount);
   const crowns=foliageGeos.map(geo=>new THREE.InstancedMesh(geo,leafMat,treeCount));
   const dummy=new THREE.Object3D();let seed=177,placed=0;
@@ -1394,9 +1525,16 @@ async function build(){
     if(index.nearest(x,z).dist<40 || !terrainInfo.valid(x,z) ||
        terrainInfo.slope(x,z)>0.58)continue;
     const ground=terrainSurface(x,z),altitude=route[0].ele+ground;
-    // Dense below 1800m; thinning rapidly towards the alpine treeline.
-    const forestChance=1-THREE.MathUtils.smoothstep(altitude,1800,2150)*0.985;
-    if(altitude>=2150 || rand()>forestChance)continue;
+     if(mappedForest){
+       // Forest is restricted to ESA WorldCover class 10. Unknown/out-of-grid
+       // cells are skipped, not treated as imaginary forest. The map already
+       // represents geographical tree cover, including local treelines.
+       if(landCoverAt(x,z)!==10)continue;
+     }else{
+       // Legacy DEMs and GPX-only rides retain original procedural behaviour.
+       const forestChance=1-THREE.MathUtils.smoothstep(altitude,1800,2150)*0.985;
+       if(altitude>=2150 || rand()>forestChance)continue;
+     }
     if(!Number.isFinite(ground) ||
        Math.max(...[[4,0],[-4,0],[0,4],[0,-4]].map(([dx,dz])=>
          Math.abs(terrainSurface(x+dx,z+dz)-ground)))>2.5)continue;
@@ -1432,7 +1570,7 @@ async function build(){
   }
   forestMeshes=[trunks,...crowns];
   world.add(...forestMeshes);
-  $('treeCountLabel').textContent=`${placed.toLocaleString()} trees`;
+  $('treeCountLabel').textContent=`Trees: ${placed.toLocaleString()}`;
   };
   await loadingStage('Planting trees…');
   rebuildForest();
@@ -1469,8 +1607,6 @@ async function build(){
   camera.far=Math.max(12000,overviewRadius*20);camera.updateProjectionMatrix();
   $('status').textContent=`Loaded ${route.length.toLocaleString()} GPX points, ${(total/1000).toFixed(1)} km. Smoothed road, grid terrain and grounded vegetation, overview orbit.`;
 }
-$('treeDensity').addEventListener('input',()=>{$('densityLabel').textContent=Number($('treeDensity').value).toLocaleString()+' target';});
-$('treeDensity').addEventListener('change',async()=>{if(rebuildForest)try{await withLoading('Planting trees…',()=>rebuildForest());}catch(err){$('status').textContent='Forest error: '+err.message;console.error(err);}});
 // Server routes are stored in routes/. A matching .dem.json is optional.
 // Local GPX selection deliberately uses procedural terrain: browsers cannot
 // access a neighbouring DEM without the user explicitly choosing that file.
@@ -1478,6 +1614,11 @@ function validDem(d){
   return d&&d.format==='wattzap-dem-v1'&&Number.isInteger(d.nx)&&Number.isInteger(d.nz)&&
     d.nx>=2&&d.nz>=2&&Number.isFinite(d.spacing)&&d.spacing>0&&
     Array.isArray(d.heights)&&d.heights.length===d.nx*d.nz&&
+    // Optional categorical raster. Malformed arrays reject the entire DEM,
+    // allowing the server loader to fall back to procedural terrain.
+    (d.landCover===undefined||(Array.isArray(d.landCover)&&
+      d.landCover.length===d.nx*d.nz&&
+      d.landCover.every(v=>Number.isInteger(v)&&[0,10,20,30,40,50,60,70,80,90,95,100].includes(v))))&&
     Array.isArray(d.origin)&&d.origin.length===2&&
     d.origin.every(Number.isFinite);
 }
@@ -1546,7 +1687,7 @@ $('routeSelect').addEventListener('change',async e=>{
           const candidate=await demResponse.json();
           // parseGPX sets routeOrigin for the new route.
           if(matchingDem(candidate)){
-            terrain=candidate;description='Copernicus DEM';
+            terrain=candidate;description=candidate.landCover?'Copernicus DEM + WorldCover landscape':'Copernicus DEM';
           }else{
             console.warn('[ROUTES] DEM format/origin mismatch:',demName);
             description='Procedural (DEM mismatch or invalid)';
