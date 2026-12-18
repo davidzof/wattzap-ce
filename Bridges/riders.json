@@ -1,0 +1,124 @@
+{
+  "riders": [
+    {
+      "id": "rider-1",
+      "name": "Malena Weebles",
+      "hairStyle": "ponytail",
+      "hairColor": "#583B2C",
+      "skinColor": "#E1AC87",
+      "jerseyColor": "#28A1DD",
+      "shortsColor": "#20232A",
+      "helmetColor": "#EDEDED",
+      "style": "opportunist",
+      "bikeFrameColor": "#D52C38"
+    },
+    {
+      "id": "rider-2",
+      "name": "Kaisa Neodonna",
+      "hairStyle": "short",
+      "hairColor": "#34251F",
+      "skinColor": "#C88E69",
+      "jerseyColor": "#FFD24B",
+      "shortsColor": "#20232A",
+      "helmetColor": "#FAFAFA",
+      "style": "chaser",
+      "bikeFrameColor": "#1F70BC"
+    },
+    {
+      "id": "rider-3",
+      "name": "Liza Bongo-Zucchini",
+      "hairStyle": "bun",
+      "hairColor": "#27201C",
+      "skinColor": "#E8B993",
+      "jerseyColor": "#6ADB85",
+      "shortsColor": "#20232A",
+      "helmetColor": "#202020",
+      "style": "steady",
+      "bikeFrameColor": "#31A36B"
+    },
+    {
+      "id": "rider-4",
+      "name": "Marlena Bruiser",
+      "hairStyle": "short",
+      "hairColor": "#9A6B40",
+      "skinColor": "#D4A078",
+      "jerseyColor": "#F16F75",
+      "shortsColor": "#20232A",
+      "helmetColor": "#FFFFFF",
+      "style": "aggressive",
+      "bikeFrameColor": "#F0A020"
+    },
+    {
+      "id": "rider-5",
+      "name": "Elisa Balsamic",
+      "hairStyle": "ponytail",
+      "hairColor": "#D4AA64",
+      "skinColor": "#F0C8A0",
+      "jerseyColor": "#A88BFF",
+      "shortsColor": "#20232A",
+      "helmetColor": "#FFFFFF",
+      "style": "smart",
+      "bikeFrameColor": "#834CC7"
+    },
+    {
+      "id": "rider-6",
+      "name": "Charlie Kool",
+      "hairStyle": "bun",
+      "hairColor": "#302C2A",
+      "skinColor": "#9B6247",
+      "jerseyColor": "#FF9A53",
+      "shortsColor": "#20232A",
+      "helmetColor": "#EEEEEE",
+      "style": "passive",
+      "bikeFrameColor": "#E8E8E8"
+    },
+    {
+      "id": "rider-7",
+      "name": "Paula Lasi",
+      "hairStyle": "short",
+      "hairColor": "#1F1A18",
+      "skinColor": "#A46F55",
+      "jerseyColor": "#36C8BD",
+      "shortsColor": "#20232A",
+      "helmetColor": "#FFFFFF",
+      "style": "steady",
+      "bikeFrameColor": "#242424"
+    },
+    {
+      "id": "rider-8",
+      "name": "Noemi Rugg",
+      "hairStyle": "ponytail",
+      "hairColor": "#A56F37",
+      "skinColor": "#DFB08B",
+      "jerseyColor": "#EC80C3",
+      "shortsColor": "#20232A",
+      "helmetColor": "#FAFAFA",
+      "style": "chaser",
+      "bikeFrameColor": "#C04B78"
+    },
+    {
+      "id": "rider-9",
+      "name": "Paula Van Baal",
+      "hairStyle": "short",
+      "hairColor": "#492F27",
+      "skinColor": "#B77C61",
+      "jerseyColor": "#E7E7E7",
+      "shortsColor": "#20232A",
+      "helmetColor": "#222222",
+      "style": "opportunist",
+      "bikeFrameColor": "#46ADB1"
+    },
+    {
+      "id": "rider-10",
+      "name": "Zoey Bedstead",
+      "hairStyle": "bun",
+      "hairColor": "#4C3021",
+      "skinColor": "#D7A080",
+      "jerseyColor": "#82A1DC",
+      "shortsColor": "#20232A",
+      "helmetColor": "#FFFFFF",
+      "style": "aggressive",
+      "bikeFrameColor": "#9A6E44"
+    }
+  ]
+}
