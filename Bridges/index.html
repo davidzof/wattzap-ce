@@ -731,7 +731,7 @@ $('raceSave').addEventListener('click',()=>{
 function updateCyclist(pos,dir,speed,cadence,dt,active){
   animateCyclistRig(humanRig,pos,dir,speed,cadence,dt,active);
 }
-function animateCyclistRig(rig,pos,dir,speed,cadence,dt,active){rig.group.visible=active;if(!active)return;rig.group.position.copy(pos);rig.group.position.y+=.025;const forward=dir.clone().normalize();const right=new THREE.Vector3().crossVectors(upAxis,forward).normalize();const up=new THREE.Vector3().crossVectors(forward,right).normalize();rig.group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,up,forward));rig.pedalAngle=(rig.pedalAngle+Math.max(0,cadence)*Math.PI/30*dt)%(Math.PI*2);rig.wheelAngle=(rig.wheelAngle+speed/.34*dt)%(Math.PI*2);for(const w of rig.wheels)w.rotation.x=rig.wheelAngle;rig.pony.rotation.z=.10*Math.sin(rig.pedalAngle);for(const l of rig.legs){const a=rig.pedalAngle+(l.s<0?Math.PI:0),x=l.s*.12;const pedal=V(x,.29+.17*Math.cos(a),-.03+.17*Math.sin(a));const ankle=pedal.clone().add(V(0,.055,-.045));const delta=ankle.clone().sub(l.hip),dist=Math.max(.001,delta.length()),axis=delta.clone().normalize();const bend=V(0,-axis.z,axis.y).normalize().negate();const len=.46,along=dist/2;const knee=l.hip.clone().addScaledVector(axis,along).addScaledVector(bend,Math.sqrt(Math.max(0,len*len-along*along)));link(l.thigh,l.hip,knee);const sockTop=ankle.clone().lerp(knee,.25);link(l.shin,knee,sockTop);link(l.sock,sockTop,ankle);l.shoe.position.copy(pedal).add(V(0,.035,.025));link(l.crank,V(x,.29,-.03),pedal);link(l.pedal,pedal.clone().add(V(-.055,0,0)),pedal.clone().add(V(.055,0,0)));}}
+function animateCyclistRig(rig,pos,dir,speed,cadence,dt,active){rig.group.visible=active;if(!active)return;rig.group.position.copy(pos);rig.group.position.y+=.105; /* Road is route y + 0.07 m; tyre extends 0.003 m below rig origin. */const forward=dir.clone().normalize();const right=new THREE.Vector3().crossVectors(upAxis,forward).normalize();const up=new THREE.Vector3().crossVectors(forward,right).normalize();rig.group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,up,forward));rig.pedalAngle=(rig.pedalAngle+Math.max(0,cadence)*Math.PI/30*dt)%(Math.PI*2);rig.wheelAngle=(rig.wheelAngle+speed/.34*dt)%(Math.PI*2);for(const w of rig.wheels)w.rotation.x=rig.wheelAngle;rig.pony.rotation.z=.10*Math.sin(rig.pedalAngle);for(const l of rig.legs){const a=rig.pedalAngle+(l.s<0?Math.PI:0),x=l.s*.12;const pedal=V(x,.29+.17*Math.cos(a),-.03+.17*Math.sin(a));const ankle=pedal.clone().add(V(0,.055,-.045));const delta=ankle.clone().sub(l.hip),dist=Math.max(.001,delta.length()),axis=delta.clone().normalize();const bend=V(0,-axis.z,axis.y).normalize().negate();const len=.46,along=dist/2;const knee=l.hip.clone().addScaledVector(axis,along).addScaledVector(bend,Math.sqrt(Math.max(0,len*len-along*along)));link(l.thigh,l.hip,knee);const sockTop=ankle.clone().lerp(knee,.25);link(l.shin,knee,sockTop);link(l.sock,sockTop,ankle);l.shoe.position.copy(pedal).add(V(0,.035,.025));link(l.crank,V(x,.29,-.03),pedal);link(l.pedal,pedal.clone().add(V(-.055,0,0)),pedal.clone().add(V(.055,0,0)));}}
 
 const roadMat=new THREE.MeshStandardMaterial({color:0x464b4e,roughness:0.96,side:THREE.DoubleSide});const grassMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,side:THREE.DoubleSide});const lineMat=new THREE.MeshBasicMaterial({color:0xece9d4,side:THREE.DoubleSide});
 // Procedural, repeatable ground detail: no external image downloads.
@@ -795,6 +795,7 @@ const bladeGeo=new THREE.BufferGeometry();
   bladeGeo.setIndex(indices);
 }
 let grassChunks=[];
+const ROAD_HALF_WIDTH=2.5; // 5.0 m asphalt road, shared with verges and edge stripes.
 function buildRoadsideGrass(samples,index,terrainHeight){
   grassChunks=[];
   const chunkMeters=260,perMeter=1.5;
@@ -810,9 +811,9 @@ function buildRoadsideGrass(samples,index,terrainHeight){
       const chance=1-THREE.MathUtils.smoothstep(p.ele,1650,2100);
       if(rnd()>chance)continue;
       const t=visualTangent(d),side=rnd()<.5?-1:1;
-      const off=3.65+Math.pow(rnd(),1.25)*9.5;
+      const off=ROAD_HALF_WIDTH+0.55+Math.pow(rnd(),1.25)*9.5;
       const x=p.x-side*t.z*off,z=p.z+side*t.x*off;
-      if(index.nearest(x,z).dist<3.55)continue; // Other switchback nearby.
+      if(index.nearest(x,z).dist<ROAD_HALF_WIDTH+0.45)continue; // Other switchback nearby.
       // Preserve procedural grass on older DEMs/GPX-only rides. For mapped
       // land cover, reserve roadside blades for vegetation-bearing classes.
       const cover=landCoverAt(x,z);
@@ -1330,7 +1331,7 @@ function makeTerrain(index,samples,baseElevation){
     for(let i=0;i<samples.length-1;i++){
       const strip=[];
       for(const p of [samples[i],samples[i+1]]){
-        const inner=3.08,outer=8;
+        const inner=ROAD_HALF_WIDTH+0.12,outer=8;
         const ix=p.x+side*p.nx*inner,iz=p.z+side*p.nz*inner;
         const ox=p.x+side*p.nx*outer,oz=p.z+side*p.nz*outer;
         // The outer edge follows the same interpolated DEM used for the fine mesh.
@@ -1419,9 +1420,9 @@ async function build(){
   for(let i=0;i<=roadCount;i++){
     const d=total*i/roadCount,normal=roadNormal(d),p={...visualSample(d),d,nx:normal.x,nz:normal.z};
     const pt=(offset,h=0)=>({x:p.x+p.nx*offset,y:p.y+h,z:p.z+p.nz*offset,v:p.d/12});
-    road.push(pt(-3.1,.07),pt(3.1,.07));
-    edgeL.push(pt(-2.85,.085),pt(-2.72,.085));
-    edgeR.push(pt(2.72,.085),pt(2.85,.085));
+    road.push(pt(-ROAD_HALF_WIDTH,.07),pt(ROAD_HALF_WIDTH,.07));
+    edgeL.push(pt(-(ROAD_HALF_WIDTH-.20),.085),pt(-(ROAD_HALF_WIDTH-.30),.085));
+    edgeR.push(pt(ROAD_HALF_WIDTH-.30,.085),pt(ROAD_HALF_WIDTH-.20,.085));
   }
   // Terrain and vegetation share precisely the same world-space heightfield.
   await loadingStage('Generating terrain…');
@@ -1431,7 +1432,8 @@ async function build(){
   meshFromStrips([road],roadMat);meshFromStrips([edgeL,edgeR],lineMat);makeRaceSigns();
   buildRoadsideGrass(samples,index,(x,z)=>terrainSurface(x,z));
   buildLandCoverDetails(index,terrainInfo);
-  // Sparse, deterministic roadside buildings; independent of forest density.
+  // OSM footprints take precedence whenever `buildings` exists, even when
+  // the array is empty. Only legacy DEMs and GPX-only routes use random houses.
   await loadingStage('Adding buildings…');
   const buildings=[];
   let houseSeed=8123;
@@ -1449,6 +1451,218 @@ async function build(){
   function part(group,geo,c,x,y,z,w,h,l){
     const m=new THREE.Mesh(geo,mat(c));m.position.set(x,y,z);m.scale.set(w,h,l);group.add(m);parts.push(m);
   }
+  // Reject OSM buildings whose *footprint* intersects the visible GPX road.
+  // Testing only the building centre misses long buildings projecting into a bend.
+  function footprintEncroachesRoad(vertices, cx, cz){
+    const clearance=ROAD_HALF_WIDTH+0.45; // asphalt + a little visual safety margin
+    const near=(x,z)=>index.nearest(x,z).dist<clearance;
+    if(near(cx,cz))return true;
+    for(let i=0;i<vertices.length;i++){
+      const a=vertices[i],b=vertices[(i+1)%vertices.length];
+      // Check every corner and points along long walls, not just the centroid.
+      const segments=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/1.5));
+      for(let j=0;j<segments;j++){
+        const t=j/segments;
+        if(near(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t))return true;
+      }
+    }
+    // Also catch a road entirely crossing a large polygon without touching walls.
+    const radius=Math.max(...vertices.map(v=>Math.hypot(v[0]-cx,v[1]-cz)))+clearance;
+    const inside=(x,z)=>{
+      let hit=false;
+      for(let i=0,j=vertices.length-1;i<vertices.length;j=i++){
+        const a=vertices[i],b=vertices[j];
+        if(((a[1]>z)!==(b[1]>z)) && x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])hit=!hit;
+      }
+      return hit;
+    };
+    for(const segment of index.candidates(cx,cz,radius)){
+      const a=index.samples[segment],b=index.samples[segment+1];
+      if(inside(a.x,a.z)||inside(b.x,b.z))return true;
+    }
+    return false;
+  }
+  const hasOSMBuildings=Array.isArray(demData?.buildings);
+  if(hasOSMBuildings){
+    // Shared, deliberately simple materials; real OSM footprint geometry.
+    const palette={
+      residential:0xd9d3c7,apartments:0xcac7c1,hotel:0xe0d4c3,
+      farm:0x7e966a,barn:0x708a5e,farm_auxiliary:0x6f875c,stable:0x7b8c67,cowshed:0x7e8c6a,
+      industrial:0xb6b8b8,warehouse:0xb7b9ba,commercial:0xd3c7b5,retail:0xd2c6af,
+      church:0xd9d3c5,chapel:0xd8d2c4,school:0xd6cfc0,
+      garage:0xaba9a4,shed:0xa99f8d,greenhouse:0xbfd2b8,yes:0xd0c8ba
+    };
+    const flatTypes=new Set(['industrial','warehouse','commercial','retail','office','supermarket']);
+    const lowTypes=new Set(['garage','garages','shed','hut','greenhouse','service']);
+    const agricultureTypes=new Set(['barn','farm_auxiliary','stable','cowshed','farm']);
+    const worshipTypes=new Set(['church','chapel','cathedral']);
+    const buildingMat={};
+    const material=(hex,opts={})=>{
+      const key=`${hex}-${opts.metalness??0}-${opts.transparent?1:0}-${opts.opacity??1}`;
+      return buildingMat[key]??(buildingMat[key]=new THREE.MeshStandardMaterial({
+        color:hex,roughness:opts.roughness??1,metalness:opts.metalness??0,
+        transparent:!!opts.transparent,opacity:opts.opacity??1,
+        flatShading:true,side:THREE.DoubleSide
+      }));
+    };
+    const footprintArea=(vertices)=>{
+      let a=0;
+      for(let i=0;i<vertices.length;i++){
+        const p=vertices[i],q=vertices[(i+1)%vertices.length];
+        a+=p[0]*q[1]-q[0]*p[1];
+      }
+      return Math.abs(a)*0.5;
+    };
+    const footprintCentroid=(vertices)=>{
+      let area2=0,cx=0,cz=0;
+      for(let i=0;i<vertices.length;i++){
+        const p=vertices[i],q=vertices[(i+1)%vertices.length];
+        const cross=p[0]*q[1]-q[0]*p[1];
+        area2+=cross;cx+=(p[0]+q[0])*cross;cz+=(p[1]+q[1])*cross;
+      }
+      if(Math.abs(area2)<1e-6)return {
+        x:vertices.reduce((s,v)=>s+v[0],0)/vertices.length,
+        z:vertices.reduce((s,v)=>s+v[1],0)/vertices.length
+      };
+      return {x:cx/(3*area2),z:cz/(3*area2)};
+    };
+    const principalAxes=(vertices)=>{
+      const c=footprintCentroid(vertices);
+      let xx=0,zz=0,xz=0;
+      for(const v of vertices){
+        const dx=v[0]-c.x,dz=v[1]-c.z;xx+=dx*dx;zz+=dz*dz;xz+=dx*dz;
+      }
+      const theta=.5*Math.atan2(2*xz,xx-zz);
+      const ux=Math.cos(theta),uz=Math.sin(theta);
+      const vx=-uz,vz=ux;
+      let uMin=Infinity,uMax=-Infinity,vMin=Infinity,vMax=-Infinity;
+      for(const p of vertices){
+        const dx=p[0]-c.x,dz=p[1]-c.z;
+        const u=dx*ux+dz*uz, v=dx*vx+dz*vz;
+        if(u<uMin)uMin=u;if(u>uMax)uMax=u;if(v<vMin)vMin=v;if(v>vMax)vMax=v;
+      }
+      let length=uMax-uMin,width=vMax-vMin;
+      let longAxis={x:ux,z:uz},shortAxis={x:vx,z:vz};
+      if(width>length){
+        [length,width]=[width,length];
+        [longAxis,shortAxis]=[shortAxis,longAxis];
+        [uMin,uMax,vMin,vMax]=[vMin,vMax,uMin,uMax];
+      }
+      return {center:c,longAxis,shortAxis,length,width,longMin:uMin,longMax:uMax,shortMin:vMin,shortMax:vMax};
+    };
+    const addGabledRoof=(vertices,axis,roofBase,roofHeight,roofColour,world)=>{
+      if(roofHeight<=0.1||vertices.length<3)return;
+      const {center,longAxis,shortAxis}=axis;
+      const pos=[];
+      for(let i=0;i<vertices.length;i++){
+        const a=vertices[i],b=vertices[(i+1)%vertices.length];
+        const amid=((a[0]-center.x)*shortAxis.x+(a[1]-center.z)*shortAxis.z);
+        const bmid=((b[0]-center.x)*shortAxis.x+(b[1]-center.z)*shortAxis.z);
+        const ax=center.x+longAxis.x*((a[0]-center.x)*longAxis.x+(a[1]-center.z)*longAxis.z);
+        const az=center.z+longAxis.z*((a[0]-center.x)*longAxis.x+(a[1]-center.z)*longAxis.z);
+        const bx=center.x+longAxis.x*((b[0]-center.x)*longAxis.x+(b[1]-center.z)*longAxis.z);
+        const bz=center.z+longAxis.z*((b[0]-center.x)*longAxis.x+(b[1]-center.z)*longAxis.z);
+        pos.push(a[0],roofBase,a[1],b[0],roofBase,b[1],ax,roofBase+roofHeight,az);
+        pos.push(b[0],roofBase,b[1],bx,roofBase+roofHeight,bz,ax,roofBase+roofHeight,az);
+      }
+      const roofGeo=new THREE.BufferGeometry();
+      roofGeo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+      roofGeo.computeVertexNormals();
+      world.add(new THREE.Mesh(roofGeo,material(roofColour)));
+    };
+    const addChurchTower=(axis,groundY,wallTop,roofColour,wallColour,world)=>{
+      const {center,longAxis,shortAxis,length,width,longMax}=axis;
+      const towerW=Math.max(2.1,Math.min(width*.55,4.2));
+      const towerD=Math.max(2.6,Math.min(length*.22,5.0));
+      const towerH=Math.max(4.5,Math.min(length*.18+4.5,8.5));
+      const cx=center.x + longAxis.x*(longMax-towerD*.65);
+      const cz=center.z + longAxis.z*(longMax-towerD*.65);
+      const box=new THREE.BoxGeometry(towerW,towerH,towerD);
+      const mesh=new THREE.Mesh(box,material(wallColour));
+      mesh.position.set(cx,wallTop+towerH*.5,cz);
+      mesh.rotation.y=Math.atan2(longAxis.x,longAxis.z);
+      world.add(mesh);
+      const spireH=Math.max(4,Math.min(towerH*1.15,9));
+      const spireR=Math.max(0.9,Math.min(towerW*.42,1.8));
+      const spire=new THREE.ConeGeometry(spireR,spireH,4);
+      const sm=new THREE.Mesh(spire,material(roofColour));
+      sm.position.set(cx,wallTop+towerH+spireH*.5,cz);
+      sm.rotation.y=Math.atan2(longAxis.x,longAxis.z)+Math.PI/4;
+      world.add(sm);
+    };
+    // OSM local polygons are in the same east/south x/z coordinate system as
+    // GPX, roads, DEM heights and WorldCover. ExtrudeGeometry's local +Z is
+    // rotated to +Y; shape -z maps to scene +z.
+    for(const entry of demData.buildings){
+      const vertices=entry.polygon;
+      if(!Array.isArray(vertices)||vertices.length<3)continue;
+      const centroid=footprintCentroid(vertices);
+      const x=centroid.x,z=centroid.z;
+      if(!terrainInfo.valid(x,z))continue;
+      const footprint=vertices.map(v=>new THREE.Vector2(v[0],-v[1]));
+      const area=footprintArea(vertices);
+      if(area<3 || area>100000)continue;
+      // OSM can occasionally overlap the GPX road alignment. Hide such cases
+      // rather than obstruct the cyclist's view or cover the asphalt.
+      if(footprintEncroachesRoad(vertices,x,z))continue;
+      const grounds=vertices.map(v=>terrainInfo.valid(v[0],v[1])?terrainSurface(v[0],v[1]):NaN);
+      if(grounds.some(v=>!Number.isFinite(v)))continue;
+      const bottom=Math.min(...grounds),base=Math.max(...grounds);
+      const kind=(entry.type||'yes').toLowerCase();
+      const isAgriculture=agricultureTypes.has(kind);
+      const isWorship=worshipTypes.has(kind);
+      const axis=principalAxes(vertices);
+      const height=Math.max(2,Math.min(65,Number(entry.height)||6));
+      let wallHeight=Math.max(2,height-(entry.roof==='flat'?0:Math.min(height*.23,2.2)));
+      if(isAgriculture)wallHeight=Math.max(2.2,Math.min(height*0.68,5.2));
+      if(isWorship)wallHeight=Math.max(4.5,height*0.58);
+      const wallColour=palette[kind]??(isAgriculture?0x7b9366:(lowTypes.has(kind)?0xb8aa98:0xd0c8ba));
+      const roofColour=isAgriculture?0x7f8a81:(flatTypes.has(kind)?0x767b7c:(isWorship?0x676565:0x775b4c));
+      const shape=new THREE.Shape(footprint);
+      const geometry=new THREE.ExtrudeGeometry(shape,{depth:wallHeight+(base-bottom),bevelEnabled:false,steps:1,curveSegments:1});
+      const walls=new THREE.Mesh(geometry,material(wallColour, isAgriculture?{roughness:.95}:{roughness:1}));
+      walls.rotation.x=-Math.PI/2;
+      walls.position.y=bottom;
+      world.add(walls);
+      const roofBase=bottom+wallHeight+(base-bottom);
+      let roofHeight=entry.roof==='flat'?0.12:Math.min(height*.23,2.2);
+      if(isAgriculture)roofHeight=Math.max(0.8,Math.min(axis.width*.35,1.4));
+      if(isWorship)roofHeight=Math.max(1.6,Math.min(height*.32,3.4));
+      const roofShape=new THREE.Shape(footprint);
+      const roofFloor=new THREE.Mesh(new THREE.ShapeGeometry(roofShape),material(roofColour, isAgriculture?{metalness:.18,roughness:.75}:{roughness:1}));
+      roofFloor.rotation.x=-Math.PI/2;roofFloor.position.y=roofBase+.025;
+      world.add(roofFloor);
+      if(isAgriculture){
+        addGabledRoof(vertices,axis,roofBase,roofHeight,roofColour,world);
+      }else if(isWorship){
+        addGabledRoof(vertices,axis,roofBase,roofHeight,roofColour,world);
+        addChurchTower(axis,bottom,roofBase,roofColour,wallColour,world);
+      }else if(roofHeight>0.15 && vertices.length<=12){
+        // A radial cap is only safe on convex outlines; concave polygons keep
+        // the flat roof, avoiding triangles spilling outside actual footprints.
+        const convex=vertices.every((v,i)=>{
+          const a=vertices[(i+1)%vertices.length],b=vertices[(i+2)%vertices.length];
+          const cross=(a[0]-v[0])*(b[1]-a[1])-(a[1]-v[1])*(b[0]-a[0]);
+          return Math.abs(cross)<.01||Math.sign(cross)===-Math.sign(THREE.ShapeUtils.area(footprint));
+        });
+        if(convex){
+          const pos=[];
+          for(let i=0;i<vertices.length;i++){
+            const a=vertices[i],b=vertices[(i+1)%vertices.length];
+            pos.push(a[0],roofBase,a[1],b[0],roofBase,b[1],x,roofBase+roofHeight,z);
+          }
+          const roofGeo=new THREE.BufferGeometry();
+          roofGeo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+          roofGeo.computeVertexNormals();
+          world.add(new THREE.Mesh(roofGeo,material(roofColour)));
+        }
+      }
+      // Bounding clearance uses the actual footprint's enclosing radius.
+      const r=Math.max(...vertices.map(v=>Math.hypot(v[0]-x,v[1]-z)));
+      buildings.push({x,z,r});
+    }
+  }else{
+    // Old .dem.json and GPX-only behaviour is unchanged.
   for(let d=50;d<total-30;d+=100+hr()*120){
     const siteRoll=hr();
     for(let attempt=0;attempt<12;attempt++){
@@ -1487,6 +1701,7 @@ async function build(){
     world.add(g);buildings.push({x,z,r});
     break;
     }
+  }
   }
   $('buildingCount').textContent=`Buildings: ${buildings.length}`;
   console.info(`Wattzap: placed ${buildings.length} buildings`);
@@ -1619,6 +1834,10 @@ function validDem(d){
     (d.landCover===undefined||(Array.isArray(d.landCover)&&
       d.landCover.length===d.nx*d.nz&&
       d.landCover.every(v=>Number.isInteger(v)&&[0,10,20,30,40,50,60,70,80,90,95,100].includes(v))))&&
+    (d.buildings===undefined||(Array.isArray(d.buildings)&&d.buildings.length<=30000&&
+      d.buildings.every(b=>b&&typeof b.type==='string'&&Number.isFinite(b.height)&&
+        Array.isArray(b.polygon)&&b.polygon.length>=3&&b.polygon.length<=100&&
+        b.polygon.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))))&&
     Array.isArray(d.origin)&&d.origin.length===2&&
     d.origin.every(Number.isFinite);
 }
@@ -1687,7 +1906,7 @@ $('routeSelect').addEventListener('change',async e=>{
           const candidate=await demResponse.json();
           // parseGPX sets routeOrigin for the new route.
           if(matchingDem(candidate)){
-            terrain=candidate;description=candidate.landCover?'Copernicus DEM + WorldCover landscape':'Copernicus DEM';
+            terrain=candidate;description=(candidate.landCover?'Copernicus DEM + WorldCover':'Copernicus DEM')+(Array.isArray(candidate.buildings)?' + OSM buildings':'');
           }else{
             console.warn('[ROUTES] DEM format/origin mismatch:',demName);
             description='Procedural (DEM mismatch or invalid)';
