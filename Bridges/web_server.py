@@ -16,6 +16,7 @@ from aiohttp import web, WSMsgType
 class WebServer:
     def __init__(self, directory, host='127.0.0.1', port=28774, on_control=None):
         self.directory=Path(directory).resolve()
+        self.routes_directory=self.directory/'routes'
         self.host=host
         self.port=port
         self.on_control=on_control
@@ -26,6 +27,8 @@ class WebServer:
         self.app=web.Application()
         self.app.router.add_get('/ws', self.websocket)
         self.app.router.add_get('/', self.index)
+        self.app.router.add_get('/api/routes', self.list_routes)
+        self.app.router.add_get('/routes/{filename}', self.route_file)
         self.app.router.add_get('/{filename}', self.static)
 
     async def index(self, request):
@@ -33,7 +36,7 @@ class WebServer:
 
     async def static(self, request):
         name=request.match_info['filename']
-        if name not in ('index.html','app.js','style.css'):
+        if name not in ('index.html','app.js','style.css','riders.json'):
             raise web.HTTPNotFound()
         return await self.static_file(name)
 
@@ -42,6 +45,28 @@ class WebServer:
         if not path.is_file():
             raise web.HTTPNotFound()
         return web.FileResponse(path)
+
+    async def list_routes(self, request):
+        """List GPX files; no arbitrary directory browsing or file disclosure."""
+        routes=[]
+        if self.routes_directory.is_dir():
+            for path in sorted(self.routes_directory.iterdir(),key=lambda p:p.name.casefold()):
+                if path.is_file() and path.suffix.lower()=='.gpx' and not path.is_symlink():
+                    dem=path.with_suffix('.dem.json')
+                    routes.append({'filename':path.name,'hasDem':dem.is_file() and not dem.is_symlink()})
+        return web.json_response({'routes':routes},headers={'Cache-Control':'no-store'})
+
+    async def route_file(self, request):
+        """Serve only GPX and DEM JSON files from the dedicated routes folder."""
+        name=request.match_info['filename']
+        if not name or Path(name).name!=name or '\\' in name:
+            raise web.HTTPNotFound()
+        if not (name.lower().endswith('.gpx') or name.lower().endswith('.dem.json')):
+            raise web.HTTPNotFound()
+        path=self.routes_directory/name
+        if path.is_symlink() or not path.is_file() or path.resolve().parent!=self.routes_directory.resolve():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path,headers={'Cache-Control':'no-store'})
 
     async def websocket(self, request):
         ws=web.WebSocketResponse(heartbeat=20, max_msg_size=4096)
@@ -96,7 +121,9 @@ class WebServer:
             self.runner=None
             raise
         print(f'[WEB] http://{self.host}:{self.port}')
+        self.routes_directory.mkdir(exist_ok=True)
         print(f'[WEB] Serving files from: {self.directory}')
+        print(f'[WEB] Routes directory: {self.routes_directory}')
         if not (self.directory / "index.html").is_file():
             print('[WEB] WARNING: index.html not found')
 

@@ -30,8 +30,11 @@ html,body{margin:0;height:100%;overflow:hidden;background:#8db4d0;color:white;fo
 <body>
 <div id="loadingOverlay" hidden role="status" aria-live="polite"><div id="loadingBox"><div id="loadingSpinner" aria-hidden="true"></div><strong>Loading…</strong><div id="loadingStage"></div></div></div>
 <div id="panel"><div id="panelHeader"><h2>Wattzap 3D</h2><button type="button" id="panelToggle" aria-controls="panelContent" aria-expanded="true" title="Minimise settings">−</button></div><div id="panelContent">
-<label>GPX route</label><input type="file" id="file" accept=".gpx,application/gpx+xml,application/xml,text/xml">
-<label>Copernicus terrain (.dem.json)</label><input type="file" id="demFile" accept=".json,.dem.json"><div id="live" style="margin-top:10px;padding:9px;background:#243b48;border-radius:6px;line-height:1.65">WebSocket: connecting…<br>Power: — · Cadence: —<br>Gear: — · HR: —</div>
+<small id="ridersStatus" role="status">Riders: loading riders.json…</small>
+<label for="routeSelect">Route</label><select id="routeSelect" style="width:100%"><option value="">Loading server routes…</option></select>
+<small id="terrainStatus" role="status">Terrain: —</small>
+<label for="file">Or load local GPX (procedural terrain)</label><input type="file" id="file" accept=".gpx,application/gpx+xml,application/xml,text/xml">
+<div id="live" style="margin-top:10px;padding:9px;background:#243b48;border-radius:6px;line-height:1.65">WebSocket: connecting…<br>Power: — · Cadence: —<br>Gear: — · HR: —</div>
 <label>Start position: <span id="startLabel">0.00 km</span></label><input id="startPosition" type="range" min="0" max="1000" value="0" step="1">
 <label for="riderWeight">Rider weight (kg)</label><input id="riderWeight" type="number" min="25" max="250" step="0.5" value="75" style="width:85px"> <small>+ 10 kg bicycle/equipment</small>
 <label for="treeDensity">Tree density: <span id="densityLabel">20,000 target</span> · <span id="treeCountLabel">—</span></label><input id="treeDensity" type="range" min="0" max="40000" step="5000" value="20000">
@@ -41,7 +44,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#8db4d0;color:white;fo
 <div id="raceSettings" hidden><label>FTP (W) <input id="raceFTP" type="number" min="1" max="1000" value="250" style="width:75px"> · FTP spread (%) <input id="raceSpread" type="number" min="0" max="50" value="10" style="width:55px"></label><label>Riders (including you) <input id="raceCount" type="number" min="2" max="11" value="11" style="width:60px"></label><button id="raceStart" type="button">New race</button> <button id="raceSave" type="button">Save race JSON</button><small>Racing 0.8: drafting, W′, attacks and variable peloton tempo. Requires trainer power.</small></div><label>Camera</label><select id="cameraMode"><option value="ride">Rider view</option><option value="chase">Chase view</option><option value="overview">Overview</option></select>
 <div><button id="pause">Pause</button> <button id="restart">Restart</button> <button id="exportRide" disabled>Save ride GPX</button></div>
 
-<div id="status">Choose a GPX file to generate a landscape.</div>
+<div id="status">Select a server route or load a local GPX file.</div>
 </div></div><div id="dsRadio" hidden role="status" aria-live="polite"><div class="radioTitle">DS RADIO</div><div class="radioText" id="radioText"></div></div><div id="rideHud"><div id="odometer"><span class="hudLabel">ODOMETER</span><strong id="odoValue">0.00</strong><span class="hudUnit">km</span><span class="hudSep">/</span><span id="routeLength">—</span><span class="hudUnit">km</span><span class="hudSep">·</span><span id="currentSpeed">0.0</span><span class="hudUnit">km/h</span><span class="hudSep">·</span><span class="hudLabel">GRADE</span><strong id="hudGradient">—</strong><span class="hudUnit">%</span><span class="hudSep">·</span><span class="hudLabel">ELEVATION</span><strong id="hudElevation">—</strong><span class="hudUnit">m</span><span class="hudSep">·</span><span class="hudLabel">POWER</span><strong id="hudPower">—</strong><span class="hudUnit">W</span><span class="hudSep">·</span><span class="hudLabel">CADENCE</span><strong id="hudCadence">—</strong><span class="hudUnit">rpm</span><span class="hudSep">·</span><span class="hudLabel">HR</span><strong id="hudHeartRate">—</strong><span class="hudUnit">bpm</span><span class="hudSep">·</span><span class="hudLabel">GEAR</span><strong id="hudGear">—</strong><span class="hudUnit" id="hudGearCount"></span></div><canvas id="profile" aria-label="Route elevation profile"></canvas><div id="profileInfo">Load a GPX route to display its elevation profile</div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -292,34 +295,149 @@ torso.material=new THREE.MeshStandardMaterial({color:0xffffff,map:jerseyTexture,
 const shoulders=oval(cyclist,'jersey',0,1.49,.14,.205,.105,.12);shoulders.rotation.x=.55;
 bar('skin',.055,[0,1.49,.15],[0,1.60,.22]);oval(cyclist,'skin',0,1.65,.24,.09,.115,.095);oval(cyclist,'white',0,1.71,.23,.112,.087,.128);
 for(const x of [-.065,0,.065]){const vent=oval(cyclist,'black',x,1.765,.18,.014,.012,.055);vent.rotation.x=.15;}
-oval(cyclist,'hair',0,1.64,.125,.068,.065,.035);
-const pony=new THREE.Group();pony.position.set(0,1.62,.10);cyclist.add(pony);oval(pony,'hair',0,-.045,-.045,.039,.083,.04);oval(pony,'hair',.008,-.135,-.07,.03,.073,.032);oval(pony,'hair',.014,-.20,-.075,.022,.045,.025);
-const legs=[];for(const s of [-1,1]){const x=s*.12;bar('jersey',.065,[s*.16,1.48,.13],[s*.21,1.35,.23]);bar('skin',.043,[s*.21,1.35,.23],[s*.20,1.02,.45]);oval(cyclist,'black',s*.20,1.01,.45,.043,.035,.045);legs.push({s,hip:V(x,1.10,-.19),thigh:rod(cyclist,'black',.078),shin:rod(cyclist,'skin',.047),sock:rod(cyclist,'white',.049),crank:rod(cyclist,'metal',.012),shoe:oval(cyclist,'shoe',0,0,0,.055,.04,.115),pedal:rod(cyclist,'black',.013)});}
+// One gender-neutral avatar with three lightweight hairstyles. +Z is forwards.
+const shortHair=oval(cyclist,'hair',0,1.64,.125,.068,.065,.035);
+const bun=oval(cyclist,'hair',0,1.665,.060,.060,.062,.060);bun.visible=false;
+const pony=new THREE.Group();pony.position.set(0,1.62,.10);cyclist.add(pony);
+oval(pony,'hair',0,-.045,-.045,.039,.083,.04);
+oval(pony,'hair',.008,-.135,-.07,.03,.073,.032);
+oval(pony,'hair',.014,-.20,-.075,.022,.045,.025);
+const sleeveCuffs=[];
+const legs=[];for(const s of [-1,1]){const x=s*.12;
+  const sleeveStart=V(s*.16,1.48,.13),sleeveEnd=V(s*.21,1.35,.23);
+  bar('jersey',.065,[s*.16,1.48,.13],[s*.21,1.35,.23]);
+  // Thin white trim at each sleeve opening (about 2 cm, not a wide cuff).
+  const cuff=rod(cyclist,'white',.066);
+  link(cuff,sleeveEnd.clone().lerp(sleeveStart,.15),sleeveEnd);
+  sleeveCuffs.push(cuff);
+  bar('skin',.043,[s*.21,1.35,.23],[s*.20,1.02,.45]);oval(cyclist,'black',s*.20,1.01,.45,.043,.035,.045);legs.push({s,hip:V(x,1.10,-.19),thigh:rod(cyclist,'black',.078),shin:rod(cyclist,'skin',.047),sock:rod(cyclist,'white',.049),crank:rod(cyclist,'metal',.012),shoe:oval(cyclist,'shoe',0,0,0,.055,.04,.115),pedal:rod(cyclist,'black',.013)});}
 // Clone only the cyclist hierarchy; Three.js geometry is shared across riders.
 // A rig holds separate animation state and maps the original moving parts onto
 // each clone, so all ten riders can pedal independently.
 const humanRig={group:cyclist,wheels,pony,legs,pedalAngle:0,wheelAngle:0};
-function makeCyclistRig(colour){
+const aiColours=[0x28a1dd,0xffd24b,0x6adb85,0xf16f75,0xa88bff,
+  0xff9a53,0x36c8bd,0xec80c3,0xe7e7e7,0x82a1dc];
+const RIDER_HAIR_STYLES=new Set(['short','bun','ponytail']);
+const isHexColour=value=>typeof value==='string'&&/^#[0-9a-fA-F]{6}$/.test(value);
+const defaultRiderProfile=(index)=>({
+  id:`rider-${index+1}`,name:`Rider ${index+1}`,hairStyle:'ponytail',
+  hairColor:'#D9B451',skinColor:'#E7B18D',
+  jerseyColor:'#'+aiColours[index].toString(16).padStart(6,'0'),
+  shortsColor:'#20232A',helmetColor:'#F4F4ED',bikeFrameColor:'#D52C38'
+});
+// Profiles affect appearance and labels only: strategy/power/weight are reserved.
+let riderProfiles=aiColours.map((_,i)=>defaultRiderProfile(i));
+function normaliseRiderProfile(raw,index){
+  const fallback=defaultRiderProfile(index);
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return fallback;
+  const result={...fallback};
+  if(typeof raw.id==='string'&&raw.id.trim())result.id=raw.id.trim().slice(0,80);
+  if(typeof raw.name==='string'&&raw.name.trim())result.name=raw.name.trim().slice(0,80);
+  if(RIDER_HAIR_STYLES.has(raw.hairStyle))result.hairStyle=raw.hairStyle;
+  for(const key of ['hairColor','skinColor','jerseyColor','shortsColor','helmetColor','bikeFrameColor']){
+    if(isHexColour(raw[key]))result[key]=raw[key];
+  }
+  if(typeof raw.firstName==='string'&&raw.firstName.trim())result.firstName=raw.firstName.trim().slice(0,50);
+  // Preserve future metadata for round-tripping, but do not alter Racing 0.8.
+  for(const key of ['style','ftpWatts','weightKg','wattsPerKg'])if(raw[key]!==undefined)result[key]=raw[key];
+  return result;
+}
+function riderFirstName(r){
+  const p=riderProfiles[(r.id??r)-1];
+  return p?(p.firstName||p.name.split(/\s+/)[0]):`Rider ${r.id??r}`;
+}
+function makeCyclistRig(profile){
   const group=cyclist.clone(true),original=[],clones=[];
   cyclist.traverse(o=>original.push(o));group.traverse(o=>clones.push(o));
   const lookup=new Map(original.map((node,i)=>[node,clones[i]]));
-  // Copy and tint jersey materials only; leave tyres/frames/skin shared.
-  for(const node of [torso,shoulders]){
-    const clone=lookup.get(node);clone.material=node.material.clone();
-    clone.material.map=null; // AI jerseys are plain colours, no rainbow bands.
-    clone.material.color.set(colour);
-    clone.material.needsUpdate=true;
+  // Reuse the same geometry. Give each rider independent coloured materials.
+  const roleMaterials={};
+  for(const [role,key] of [['hair','hairColor'],['skin','skinColor'],
+      ['black','shortsColor'],['white','helmetColor']]){
+    // Avoid recolouring all black bike components and white socks/trim below.
+    if(role==='black'||role==='white')continue;
+    roleMaterials[role]=cm[role].clone();roleMaterials[role].color.set(profile[key]);
   }
-  scene.add(group);
-  return {group,wheels:wheels.map(w=>lookup.get(w)),pony:lookup.get(pony),
+  const jerseyMaterial=cm.jersey.clone();jerseyMaterial.color.set(profile.jerseyColor);
+  const helmetMaterial=cm.white.clone();helmetMaterial.color.set(profile.helmetColor);
+  const shortsMaterial=cm.black.clone();shortsMaterial.color.set(profile.shortsColor);
+  const bikeFrameMaterial=cm.red.clone();bikeFrameMaterial.color.set(profile.bikeFrameColor);
+  for(const node of original){
+    const clone=lookup.get(node);
+    if(!node.isMesh)continue;
+    if(node===torso){clone.material=jerseyMaterial;continue;} // No rainbow bands on AI riders.
+    if(node.material===cm.jersey)clone.material=jerseyMaterial;
+    else if(node.material===cm.red)clone.material=bikeFrameMaterial;
+    else if(node.material===cm.hair)clone.material=roleMaterials.hair;
+    else if(node.material===cm.skin)clone.material=roleMaterials.skin;
+  }
+  // Shorts, helmet and white sleeve trim are distinct from bike frame and socks.
+  lookup.get(shoulders).material=jerseyMaterial;
+  const seatArea=original.find(n=>n.isMesh&&n.material===cm.black&&n.position.y===1.10&&n.position.z===-.19);
+  if(seatArea)lookup.get(seatArea).material=shortsMaterial;
+  const helmet=original.find(n=>n.isMesh&&n.material===cm.white&&Math.abs(n.position.y-1.71)<.001);
+  if(helmet)lookup.get(helmet).material=helmetMaterial;
+  const rig={group,wheels:wheels.map(w=>lookup.get(w)),pony:lookup.get(pony),
+    bun:lookup.get(bun),shortHair:lookup.get(shortHair),sleeveCuffs:sleeveCuffs.map(c=>lookup.get(c)),
     legs:legs.map(l=>({s:l.s,hip:l.hip,thigh:lookup.get(l.thigh),shin:lookup.get(l.shin),
       sock:lookup.get(l.sock),crank:lookup.get(l.crank),shoe:lookup.get(l.shoe),pedal:lookup.get(l.pedal)})),
     pedalAngle:0,wheelAngle:0,previewInitialised:false,
-    previewHeading:new THREE.Quaternion(),previewPosition:new THREE.Vector3()};
+    previewHeading:new THREE.Quaternion(),previewPosition:new THREE.Vector3(),
+    materials:{jersey:jerseyMaterial,hair:roleMaterials.hair,skin:roleMaterials.skin,
+      helmet:helmetMaterial,shorts:shortsMaterial,bikeFrame:bikeFrameMaterial}};
+  rig.bun.visible=profile.hairStyle==='bun';
+  rig.pony.visible=profile.hairStyle==='ponytail';
+  rig.shortHair.visible=true;
+  scene.add(group);
+  return rig;
 }
-const aiColours=[0x28a1dd,0xffd24b,0x6adb85,0xf16f75,0xa88bff,
-  0xff9a53,0x36c8bd,0xec80c3,0xe7e7e7,0x82a1dc];
-const aiRigs=aiColours.map(makeCyclistRig);
+const aiRigs=riderProfiles.map(makeCyclistRig);
+function applyRiderProfile(rig,profile){
+  rig.materials.jersey.color.set(profile.jerseyColor);
+  rig.materials.hair.color.set(profile.hairColor);
+  rig.materials.skin.color.set(profile.skinColor);
+  rig.materials.helmet.color.set(profile.helmetColor);
+  rig.materials.shorts.color.set(profile.shortsColor);
+  rig.materials.bikeFrame.color.set(profile.bikeFrameColor);
+  rig.bun.visible=profile.hairStyle==='bun';
+  rig.pony.visible=profile.hairStyle==='ponytail';
+  rig.shortHair.visible=true;
+}
+function applyRiderProfiles(){
+  for(let i=0;i<aiRigs.length;i++)applyRiderProfile(aiRigs[i],riderProfiles[i]);
+  for(let i=0;i<aiRigs.length;i++)aiColours[i]=Number.parseInt(riderProfiles[i].jerseyColor.slice(1),16);
+  if(raceSession){for(const r of raceSession.riders){if(r.id>0)r.name=riderProfiles[r.id-1]?.name||`Rider ${r.id}`;}}
+  if(typeof raceColours!=='undefined'){
+    for(let i=0;i<aiRigs.length;i++)raceColours[i+1]=riderProfiles[i].jerseyColor;
+  }
+}
+function setRidersStatus(message,failed=false){
+  const status=$('ridersStatus');
+  status.textContent=message;
+  status.style.color=failed?'#ffd3ab':'#b8e9c2';
+}
+function acceptRiderData(data,source){
+  if(!data||!Array.isArray(data.riders))throw Error('Missing riders array');
+  riderProfiles=aiColours.map((_,i)=>normaliseRiderProfile(data.riders[i],i));
+  applyRiderProfiles();
+  const count=Math.min(data.riders.length,aiRigs.length);
+  const message=`Riders: ${count} loaded from ${source}`;
+  setRidersStatus(message);
+  console.info(`[RIDERS] ${message}`);
+}
+async function loadRiderProfiles(){
+  try{
+    const response=await fetch('./riders.json',{cache:'no-store'});
+    if(!response.ok)throw Error(`HTTP ${response.status}`);
+    acceptRiderData(await response.json(),'riders.json');
+  }catch(error){
+    // Existing procedural riders remain available without riders.json.
+    const message=`Riders: defaults (${error.message})`;
+    setRidersStatus(message,true);
+    console.warn(`[RIDERS] ${message}`);
+  }
+}
+loadRiderProfiles();
 let previewDistance=0,previewTime=0;
 function resetAIPreview(){previewDistance=progress;previewTime=0;for(const rig of aiRigs)rig.previewInitialised=false;}
 function updateAIPreview(dt,live){
@@ -466,11 +584,11 @@ function updateRaceRadio(){
     }else if(r&&(e.type==='attacking'||e.type==='counterattacking'||e.type==='bridging')){
       const gap=r.x-raceSession.riders[0].x;
       if(Math.abs(gap)<120){
-        const name=`Rider ${r.id}`;
+        const name=riderFirstName(r);
         queueRaceRadio(e.type==='bridging'?`${name} is trying to bridge a gap.`:e.type==='counterattacking'?`${name} is counterattacking!`:`${name} is attacking${gap>5?' up the road':''}!`,e.t);
       }
     }else if(r&&e.type==='breakaway established'){
-      if(Math.abs(r.x-raceSession.riders[0].x)<200)queueRaceRadio(`Rider ${r.id} has opened a gap.`,e.t);
+      if(Math.abs(r.x-raceSession.riders[0].x)<200)queueRaceRadio(`${riderFirstName(r)} has opened a gap.`,e.t);
     }
   }
   const rank=raceRank();
@@ -521,6 +639,7 @@ function startRace(){
   try{
     raceSession=createRace({ftp,spread,count,mass,segments:raceSegments(),seed:42,startOffset:30,dt:.25,
       humanPower:()=>racePower,cornerSpeedLimit:(d,g)=>downhillCornerSpeedLimit(d,smoothedGradient(d))});
+    for(const r of raceSession.riders){if(r.id>0)r.name=riderProfiles[r.id-1]?.name||`Rider ${r.id}`;}
     resetRaceSnapshots();radioLastDistance=total-raceSession.riders[0].x;radioLastRank=raceRank();progress=raceSession.riders[0].x;physicsSpeed=raceSession.riders[0].v;
     $('status').textContent='Race ready. Press Resume to ride. Race mode uses measured trainer power.';
     $('pause').textContent='Resume';updateOdometer(physicsSpeed,smoothedGradient(progress),false);drawProfile();
@@ -602,7 +721,9 @@ $('sessionMode').addEventListener('change',()=>{paused=true;$('pause').textConte
 $('raceStart').addEventListener('click',()=>{if(isRaceMode())startRace();});
 $('raceSave').addEventListener('click',()=>{
   if(!raceSession)return;
-  const data=JSON.stringify({...raceSession.result(),config:{...raceSession.result().config,cornerSpeedLimit:undefined},humanTelemetry:ridePoints});
+  const result=raceSession.result();
+  result.results.forEach(r=>{r.name=r.id===0?'You':(riderProfiles[r.id-1]?.name||`Rider ${r.id}`);});
+  const data=JSON.stringify({...result,config:{...result.config,cornerSpeedLimit:undefined},humanTelemetry:ridePoints});
   const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download='wattzap3d-race.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
@@ -1350,20 +1471,105 @@ async function build(){
 }
 $('treeDensity').addEventListener('input',()=>{$('densityLabel').textContent=Number($('treeDensity').value).toLocaleString()+' target';});
 $('treeDensity').addEventListener('change',async()=>{if(rebuildForest)try{await withLoading('Planting trees…',()=>rebuildForest());}catch(err){$('status').textContent='Forest error: '+err.message;console.error(err);}});
-$('demFile').addEventListener('change',async e=>{
-  const f=e.target.files[0];if(!f)return;
-  try{await withLoading('Reading Copernicus terrain…',async()=>{
-    const d=JSON.parse(await f.text());
-    if(d.format!=='wattzap-dem-v1'||!Array.isArray(d.heights)||d.heights.length!==d.nx*d.nz)throw Error('Invalid Wattzap DEM');
-    if(route.length){
-      const expected=routeOrigin;
-      if(expected&&(Math.abs(expected[0]-d.origin[0])>0.00001||Math.abs(expected[1]-d.origin[1])>0.00001))throw Error('DEM belongs to a different GPX route');
+// Server routes are stored in routes/. A matching .dem.json is optional.
+// Local GPX selection deliberately uses procedural terrain: browsers cannot
+// access a neighbouring DEM without the user explicitly choosing that file.
+function validDem(d){
+  return d&&d.format==='wattzap-dem-v1'&&Number.isInteger(d.nx)&&Number.isInteger(d.nz)&&
+    d.nx>=2&&d.nz>=2&&Number.isFinite(d.spacing)&&d.spacing>0&&
+    Array.isArray(d.heights)&&d.heights.length===d.nx*d.nz&&
+    Array.isArray(d.origin)&&d.origin.length===2&&
+    d.origin.every(Number.isFinite);
+}
+function matchingDem(d){
+  return validDem(d)&&routeOrigin&&
+    Math.abs(routeOrigin[0]-d.origin[0])<=0.00001&&
+    Math.abs(routeOrigin[1]-d.origin[1])<=0.00001;
+}
+async function prepareSelectedRoute(gpxText,name,terrain=null,terrainDescription='Procedural (GPX only)'){
+  // Clear a previous route's DEM before doing anything that might fail.
+  demData=null;demOffset=0;
+  route=parseGPX(gpxText);
+  total=route.at(-1).d;
+  await loadingStage('Smoothing route elevations…');
+  prepareElevationProfile();
+  routeFileName=name.replace(/\.gpx$/i,'')||'ride';
+  resetRideRecording();
+  if(terrain){
+    if(!matchingDem(terrain))throw Error('DEM belongs to a different GPX route or has an invalid format');
+    demData=terrain;
+  }
+  $('terrainStatus').textContent='Terrain: '+terrainDescription;
+  await build();
+  $('status').textContent+=` Terrain: ${terrainDescription}.`;
+}
+async function getServerRoutes(){
+  const select=$('routeSelect');
+  try{
+    const response=await fetch('./api/routes',{cache:'no-store'});
+    if(!response.ok)throw Error(`HTTP ${response.status}`);
+    const data=await response.json();
+    if(!Array.isArray(data.routes))throw Error('Invalid route list');
+    select.replaceChildren(new Option('Select a route…',''));
+    for(const entry of data.routes){
+      if(!entry||typeof entry.filename!=='string')continue;
+      const label=entry.filename.replace(/\.gpx$/i,'')+(entry.hasDem?' · DEM':' · GPX only');
+      select.add(new Option(label,entry.filename));
     }
-    demData=d;if(route.length)await build();
-    $('status').textContent='Copernicus terrain loaded ('+d.nx+' × '+d.nz+').';
-  });}catch(err){$('status').textContent='DEM error: '+err.message;console.error(err)}
+    if(!data.routes.length){
+      select.options[0].text='No server routes — use local GPX';
+      $('status').textContent='Add GPX files to routes/ or load a local GPX.';
+    }
+  }catch(error){
+    select.replaceChildren(new Option('Server route list unavailable',''));
+    $('status').textContent=`Could not list server routes (${error.message}). Local GPX still works.`;
+    console.warn('[ROUTES]',error);
+  }
+}
+$('routeSelect').addEventListener('change',async e=>{
+  const name=e.target.value;
+  if(!name)return;
+  $('file').value='';
+  try{
+    await withLoading('Loading route from server…',async()=>{
+      const base='./routes/'+encodeURIComponent(name);
+      const gpxResponse=await fetch(base,{cache:'no-store'});
+      if(!gpxResponse.ok)throw Error(`GPX HTTP ${gpxResponse.status}`);
+      const text=await gpxResponse.text();
+      // GPX establishes the origin before we validate any DEM.
+      parseGPX(text);
+      let terrain=null,description='Procedural (no matching DEM)';
+      const demName=name.replace(/\.gpx$/i,'.dem.json');
+      try{
+        const demResponse=await fetch('./routes/'+encodeURIComponent(demName),{cache:'no-store'});
+        if(demResponse.ok){
+          const candidate=await demResponse.json();
+          // parseGPX sets routeOrigin for the new route.
+          if(matchingDem(candidate)){
+            terrain=candidate;description='Copernicus DEM';
+          }else{
+            console.warn('[ROUTES] DEM format/origin mismatch:',demName);
+            description='Procedural (DEM mismatch or invalid)';
+          }
+        }else if(demResponse.status!==404){
+          console.warn(`[ROUTES] DEM HTTP ${demResponse.status}:`,demName);
+        }
+      }catch(error){
+        console.warn('[ROUTES] Could not load DEM, using procedural terrain:',error);
+        description='Procedural (DEM load error)';
+      }
+      await prepareSelectedRoute(text,name,terrain,description);
+    });
+  }catch(error){$('status').textContent='Route error: '+error.message;console.error(error);}
 });
-$('file').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{await withLoading('Loading GPX route…',async()=>{route=parseGPX(await f.text());total=route.at(-1).d;await loadingStage('Smoothing route elevations…');prepareElevationProfile();routeFileName=f.name.replace(/\.gpx$/i,'')||'ride';resetRideRecording();if(demData&&(Math.abs(routeOrigin[0]-demData.origin[0])>0.00001||Math.abs(routeOrigin[1]-demData.origin[1])>0.00001)){demData=null;$('demFile').value='';}await build();});}catch(err){$('status').textContent='Error: '+err.message;console.error(err)}});
+$('file').addEventListener('change',async e=>{
+  const file=e.target.files[0];if(!file)return;
+  $('routeSelect').value='';
+  try{await withLoading('Loading local GPX…',async()=>{
+    await prepareSelectedRoute(await file.text(),file.name);
+  });}catch(error){$('status').textContent='GPX error: '+error.message;console.error(error);}
+});
+getServerRoutes();
 function updateStartLabel(){const km=total*Number($('startPosition').value)/1000/1000;$('startLabel').textContent=km.toFixed(2)+' km'}
 function setPosition(distance){resetRideRecording();progress=Math.max(0,Math.min(total,distance));physicsSpeed=0;lastGradeSent=null;resetAIPreview();updateOdometer(0);drawProfile()}
 $('startPosition').addEventListener('input',()=>{if(isRaceMode())return;updateStartLabel();if(route.length)setPosition(total*Number($('startPosition').value)/1000)});
