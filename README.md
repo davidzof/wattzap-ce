@@ -31,6 +31,11 @@ decouples the data hardware support available in Java.
 Latest Release
 ==============
 
+Version 3.5.0 December 19th 2026
+--------------------------------
++ Integrate real-world land cover into terrain generation
++ Place buildings using OpenStreetMap data
+
 Version 3.4.0 December 15th 2026
 --------------------------------
 

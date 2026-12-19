@@ -29,6 +29,7 @@ class WebServer:
         self.app.router.add_get('/', self.index)
         self.app.router.add_get('/api/routes', self.list_routes)
         self.app.router.add_get('/routes/{filename}', self.route_file)
+        self.app.router.add_get('/js/race-engine.js', self.race_engine_file)
         self.app.router.add_get('/{filename}', self.static)
 
     async def index(self, request):
@@ -39,6 +40,9 @@ class WebServer:
         if name not in ('index.html','app.js','style.css','riders.json'):
             raise web.HTTPNotFound()
         return await self.static_file(name)
+
+    async def race_engine_file(self, request):
+        return await self.static_file('js/race-engine.js')
 
     async def static_file(self, name):
         path=self.directory/name
