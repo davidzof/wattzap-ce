@@ -23,7 +23,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#8db4d0;color:white;fo
 #panel.collapsed #panelContent{display:none}
 #panel.collapsed #panelToggle{font-size:17px}
 #loadingOverlay{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:#101d28a8}#loadingOverlay[hidden]{display:none}#loadingBox{background:#15232c;padding:24px 36px;border-radius:12px;text-align:center;box-shadow:0 5px 25px #0005;min-width:220px}#loadingSpinner{width:32px;height:32px;border:4px solid #ffffff30;border-top-color:#64c5f5;border-radius:50%;margin:0 auto 16px;animation:loadingSpin .8s linear infinite}@keyframes loadingSpin{to{transform:rotate(360deg)}}#loadingStage{margin-top:8px;color:#c5dce9;font-size:13px}
-#dsRadio{position:absolute;top:18px;right:18px;width:min(340px,calc(100vw - 325px));min-width:190px;background:#102633e8;border-left:4px solid #65c6e7;border-radius:6px;padding:12px 14px;box-shadow:0 6px 24px #0007;pointer-events:none;z-index:12;opacity:0;transform:translateY(-8px);transition:opacity .3s ease,transform .3s ease}#dsRadio.active{opacity:1;transform:translateY(0)}#dsRadio .radioTitle{font-size:11px;letter-spacing:1.6px;font-weight:800;color:#8ce5ff;margin-bottom:5px}#dsRadio .radioText{font-size:14px;line-height:1.4}#dsRadio[hidden]{display:none}@media(max-width:650px){#dsRadio{top:62px;right:8px;min-width:0;width:190px;padding:9px}}
+#dsRadio{position:absolute;top:18px;right:18px;width:min(470px,calc(100vw - 325px));min-width:240px;box-sizing:border-box;background:#102633f2;border-left:5px solid #65c6e7;border-radius:9px;padding:18px 22px;box-shadow:0 7px 28px #0009;pointer-events:none;z-index:12;opacity:0;transform:translateY(-8px);transition:opacity .3s ease,transform .3s ease}#dsRadio.active{opacity:1;transform:translateY(0)}#dsRadio .radioTitle{font-size:13px;letter-spacing:1.5px;font-weight:800;color:#8ce5ff;margin-bottom:9px}#dsRadio .radioText{font-size:19px;line-height:1.48;font-weight:650;text-wrap:pretty}#dsRadio[hidden]{display:none}@media(max-width:650px){#dsRadio{top:62px;right:8px;width:min(320px,calc(100vw - 16px));min-width:0;padding:13px 15px}#dsRadio .radioText{font-size:17px}}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
 </head>
@@ -49,6 +49,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#8db4d0;color:white;fo
 <script type="module">
 import * as THREE from 'three';
 import { createRace } from './js/race-engine.js';
+import { createRaceRadio } from './js/race-radio.js';
 const $=id=>document.getElementById(id);
 // Racing 0.8: pure engine shared with the Node.js batch/test runner.
 $('panelToggle').addEventListener('click',()=>{
@@ -376,52 +377,8 @@ function raceSegments(){
   for(let d=0;d<total;d+=step){const length=Math.min(step,total-d);const start=sample(d).y,end=sample(d+length).y;segments.push([length,Math.max(-15,Math.min(15,100*(end-start)/length))]);}
   return segments;
 }
-// DS radio is event-driven and deliberately quiet between meaningful events.
-let radioEventCursor=0,radioLastTime=-Infinity,radioLastRank=0,radioLastDistance=Infinity;
-let radioHideAt=0,radioMessageQueue=[],raceRadioClock=0;
-function hideRadio(){const el=$('dsRadio');el.classList.remove('active');el.hidden=true;radioMessageQueue.length=0;radioHideAt=0;}
-function showRadio(message,clock){const el=$('dsRadio');$('radioText').textContent=message;el.hidden=false;el.classList.add('active');radioHideAt=clock+5.5;}
-function resetRaceRadio(){radioEventCursor=0;radioLastTime=-Infinity;radioLastRank=0;radioLastDistance=Infinity;raceRadioClock=0;hideRadio();}
-function queueRaceRadio(message,t,important=false){
-  if(!important&&t-radioLastTime<18)return;
-  if(important&&t-radioLastTime<7)return;
-  radioLastTime=t;
-  showRadio(message,performance.now()/1000);
-}
-function updateRaceRadio(){
-  if(!raceSession||paused||raceFinished)return;
-  raceRadioClock+=RACE_STEP;const t=raceRadioClock;
-  // Use simulation position as the authoritative source for the finish countdown.
-  const remaining=Math.max(0,total-raceSession.riders[0].x);
-  for(const km of [20,10,5,4,3,2,1]){
-    const m=km*1000;
-    if(total>=m-50&&radioLastDistance>m&&remaining<=m){
-      queueRaceRadio(km===1?'Flamme rouge! One kilometre to the finish.':`${km} km to go. Stay alert.`,t,true);
-    }
-  }
-  radioLastDistance=remaining;
-  for(;radioEventCursor<raceSession.events.length;radioEventCursor++){
-    const e=raceSession.events[radioEventCursor];
-    if(e.rider===0)continue;
-    const r=e.rider===null?null:raceSession.riders[e.rider];
-    if(e.type==='peloton tempo'){
-      queueRaceRadio(e.detail==='relaxed'?'The pace has eased. Good chance to recover.':e.detail==='racing'?'The peloton is lifting the pace!':'The group is riding steadily again.',e.t);
-    }else if(r&&(e.type==='attacking'||e.type==='counterattacking'||e.type==='bridging')){
-      const gap=r.x-raceSession.riders[0].x;
-      if(Math.abs(gap)<120){
-        const name=riderFirstName(r);
-        queueRaceRadio(e.type==='bridging'?`${name} is trying to bridge a gap.`:e.type==='counterattacking'?`${name} is counterattacking!`:`${name} is attacking${gap>5?' up the road':''}!`,e.t);
-      }
-    }else if(r&&e.type==='breakaway established'){
-      if(Math.abs(r.x-raceSession.riders[0].x)<200)queueRaceRadio(`${riderFirstName(r)} has opened a gap.`,e.t);
-    }
-  }
-  const rank=raceRank();
-  if(radioLastRank&&rank!==radioLastRank&&Math.abs(rank-radioLastRank)<=2){
-    queueRaceRadio(rank<radioLastRank?`You've moved up to ${rank}${rank===1?'st':rank===2?'nd':rank===3?'rd':'th'} place.`:`You've dropped to ${rank}${rank===2?'nd':rank===3?'rd':'th'} place.`,t);
-  }
-  radioLastRank=rank;
-}
+// DS radio presentation and message rules live in js/race-radio.js.
+const raceRadio=createRaceRadio({element:$('dsRadio'),textElement:$('radioText'),firstName:riderFirstName});
 // All markers are visual-only; they do not influence route or trainer resistance.
 let raceSigns=null;
 function signTexture(label,triangle=false){
@@ -453,7 +410,7 @@ function makeRaceSigns(){
 function makeFinishTexture(){
   const c=document.createElement('canvas');c.width=1024;c.height=160;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,1024,160);x.fillStyle='#17293a';x.font='bold 102px system-ui';x.textAlign='center';x.textBaseline='middle';x.fillText('FINISH',512,82);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t;
 }
-function stopRace(){humanRaceLateral=0;raceSession=null;raceAccumulator=0;raceFinished=false;racePreviousPositions=[];raceCurrentPositions=[];resetRaceRadio();for(const rig of aiRigs)rig.group.visible=false;}
+function stopRace(){humanRaceLateral=0;raceSession=null;raceAccumulator=0;raceFinished=false;racePreviousPositions=[];raceCurrentPositions=[];raceRadio.reset();for(const rig of aiRigs)rig.group.visible=false;}
 function startRace(){
   if(!route.length){$('status').textContent='Load a GPX route before starting a race.';return;}
   const ftp=Number($('raceFTP').value),spread=Number($('raceSpread').value),count=Number($('raceCount').value);
@@ -465,7 +422,7 @@ function startRace(){
     raceSession=createRace({ftp,spread,count,mass,segments:raceSegments(),seed:42,startOffset:30,dt:.25,
       humanPower:()=>racePower,cornerSpeedLimit:(d,g)=>downhillCornerSpeedLimit(d,smoothedGradient(d))});
     for(const r of raceSession.riders){if(r.id>0)r.name=riderProfiles[r.id-1]?.name||`Rider ${r.id}`;}
-    resetRaceSnapshots();radioLastDistance=total-raceSession.riders[0].x;radioLastRank=raceRank();progress=raceSession.riders[0].x;physicsSpeed=raceSession.riders[0].v;
+    resetRaceSnapshots();raceRadio.start({race:raceSession,total,rank:raceRank()});progress=raceSession.riders[0].x;physicsSpeed=raceSession.riders[0].v;
     $('status').textContent='Race ready. Press Resume to ride. Race mode uses measured trainer power.';
     $('pause').textContent='Resume';updateOdometer(physicsSpeed,smoothedGradient(progress),false);drawProfile();
   }catch(error){stopRace();$('status').textContent='Race setup error: '+error.message;console.error(error);}
@@ -481,12 +438,12 @@ function updateRace(dt,live){
         racePreviousPositions=raceCurrentPositions.slice();
         raceSession.step();
         raceCurrentPositions=raceSession.riders.map(r=>r.x);
-        updateRaceRadio();
+        raceRadio.update({race:raceSession,total,rank:raceRank(),step:RACE_STEP});
         raceAccumulator-=RACE_STEP;
       }
       if(raceSession.riders[0].finish!==null||raceSession.done()){
         raceFinished=true;paused=true;$('pause').textContent='Resume';
-        const rank=raceRank();$('status').textContent=`Race finished — position ${rank}/${raceSession.riders.length}.`;showRadio(`Finish! You placed ${rank} of ${raceSession.riders.length}.`,performance.now()/1000);
+        const rank=raceRank();$('status').textContent=`Race finished — position ${rank}/${raceSession.riders.length}.`;raceRadio.finish(rank,raceSession.riders.length);
       }
     }
   }
@@ -1908,7 +1865,7 @@ let prev=performance.now();function frame(now){requestAnimationFrame(frame);cons
   if(live&&!paused)sendGradient(smoothedGradient(progress),now);
   updateOdometer(speed,smoothedGradient(progress),live);recordRide(now,speed,smoothedGradient(progress),live);
   if(now-lastProfileDraw>150){drawProfile();lastProfileDraw=now}
-  if(radioHideAt&&performance.now()/1000>radioHideAt){$('dsRadio').classList.remove('active');radioHideAt=0;}
+  raceRadio.tick();
   updateRoadsideGrass();if(racing){renderRaceCyclists(paused?0:dt);}else{updateAIPreview(paused?0:dt,live);}
   const visualProgress=racing?progress:($('aiPreview').checked&&!live?previewDistance:progress);
   const p=visualSample(visualProgress),dir=visualTangent(visualProgress),pos=new THREE.Vector3(p.x,p.y,p.z),mode=$('cameraMode').value;

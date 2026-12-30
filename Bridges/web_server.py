@@ -29,7 +29,7 @@ class WebServer:
         self.app.router.add_get('/', self.index)
         self.app.router.add_get('/api/routes', self.list_routes)
         self.app.router.add_get('/routes/{filename}', self.route_file)
-        self.app.router.add_get('/js/race-engine.js', self.race_engine_file)
+        self.app.router.add_get('/js/{filename}', self.javascript_file)
         self.app.router.add_get('/{filename}', self.static)
 
     async def index(self, request):
@@ -41,14 +41,20 @@ class WebServer:
             raise web.HTTPNotFound()
         return await self.static_file(name)
 
-    async def race_engine_file(self, request):
-        return await self.static_file('js/race-engine.js')
+    async def javascript_file(self, request):
+        # Serve only the application's approved JavaScript modules.
+        name = request.match_info['filename']
+        if name not in ('race-engine.js', 'race-radio.js'):
+            raise web.HTTPNotFound()
+        return await self.static_file(f'js/{name}')
 
     async def static_file(self, name):
         path=self.directory/name
         if not path.is_file():
             raise web.HTTPNotFound()
-        return web.FileResponse(path)
+        # ES modules must be served with a JavaScript MIME type (not text/plain).
+        headers = {'Content-Type': 'text/javascript; charset=utf-8'} if path.suffix == '.js' else None
+        return web.FileResponse(path, headers=headers)
 
     async def list_routes(self, request):
         """List GPX files; no arbitrary directory browsing or file disclosure."""
